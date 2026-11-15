@@ -927,9 +927,13 @@ func _rebuild_track_panel() -> void:
 			func(i, v): _track_look_of(i).glow = v, func(i): _track_look_of(i).glow = NAN, "×", not is_nan(tl0.glow))
 	_track_slider("Icon size", 0.4, 4.0, 0.05, l.icon_size_of(tl0), l.icon_size,
 			func(i, v): _track_look_of(i).icon_size = v, func(i): _track_look_of(i).icon_size = NAN, "×", not is_nan(tl0.icon_size))
+	_track_slider("Icon lift", -1.0, 1.0, 0.01, l.icon_lift_of(tl0), l.icon_lift,
+			func(i, v): _track_look_of(i).icon_lift = v, func(i): _track_look_of(i).icon_lift = NAN, "× icon", not is_nan(tl0.icon_lift))
+	_track_slider("Hit light", -1.0, 1.0, 0.01, l.hit_light_of(tl0), l.hit_light,
+			func(i, v): _track_look_of(i).hit_light = v, func(i): _track_look_of(i).hit_light = NAN, "", not is_nan(tl0.hit_light))
 	_track_slider("Velocity effect", 0.0, 1.0, 0.01, l.velocity_of(tl0), l.velocity_strength,
 			func(i, v): _track_look_of(i).velocity_strength = v, func(i): _track_look_of(i).velocity_strength = NAN, "", not is_nan(tl0.velocity_strength))
-	_track_slider("Pitch bend", 0.0, 2.0, 0.01, l.bend_of(tl0), l.pitch_bend_strength,
+	_track_slider("Pitch bend", 0.0, 3.0, 0.01, l.bend_of(tl0), l.pitch_bend_strength,
 			func(i, v): _track_look_of(i).pitch_bend_strength = v, func(i): _track_look_of(i).pitch_bend_strength = NAN, "", not is_nan(tl0.pitch_bend_strength))
 	_track_box.add_child(_section("Notes shown"))
 	_track_slider("Lowest note", 0, 127, 1, tl0.low, 0,
@@ -1393,16 +1397,24 @@ func _rebuild_scene() -> void:
 	_slider("Notes reach up to", 200, 1080, 1, l.top_margin, func(v): l.top_margin = v, "px", dflt.top_margin)
 	_slider("Lowest note sits at", 0, 700, 1, -l.vertical_offset, func(v): l.vertical_offset = -v, "px up", -dflt.vertical_offset)
 	_slider("Velocity effect", 0, 1, 0.01, l.velocity_strength, func(v): l.velocity_strength = v, "note on & off", dflt.velocity_strength)
-	_slider("Pitch bend", 0, 2, 0.01, l.pitch_bend_strength, func(v): l.pitch_bend_strength = v, "", dflt.pitch_bend_strength)
+	_slider("Pitch bend", 0, 3, 0.01, l.pitch_bend_strength, func(v): l.pitch_bend_strength = v, "", dflt.pitch_bend_strength)
 	_slider("Glow", 0, 1.5, 0.01, l.glow, func(v): l.glow = v, "×", dflt.glow)
+	_slider("Hit light", -1, 1, 0.01, l.hit_light, func(v): l.hit_light = v, "", dflt.hit_light)
 	_slider("Note thickness", 0.4, 2.0, 0.01, l.thickness, func(v): l.thickness = v, "×", dflt.thickness)
 	_slider("Icon size", 0.4, 4.0, 0.05, l.icon_size, func(v): l.icon_size = v, "×", dflt.icon_size)
+	_slider("Icon lift", -1, 1, 0.01, l.icon_lift, func(v): l.icon_lift = v, "× icon", dflt.icon_lift)
 	_slider("Audio delay", -1000, 1000, 5, l.audio_offset * 1000.0, func(v): l.audio_offset = v / 1000.0, "ms", dflt.audio_offset * 1000.0)
 	var sq := CheckButton.new()
 	sq.text = "Square video (1:1)"
 	sq.button_pressed = l.square
 	sq.toggled.connect(func(on): l.square = on; _apply_square(); _changed())
 	_scene_box.add_child(sq)
+	var glide := CheckButton.new()
+	glide.text = "Legato icons"
+	glide.tooltip_text = "When a track's next note starts before its last icon has faded, the icon glides there instead of fading out while a new one pops in."
+	glide.button_pressed = l.icon_glide
+	glide.toggled.connect(func(on): l.icon_glide = on; _changed())
+	_scene_box.add_child(glide)
 	_scene_box.add_child(_section("Export"))
 	var qrow := HBoxContainer.new()
 	var res := _dropdown()

@@ -111,7 +111,7 @@ A drum track on MIDI channel 10 (the General MIDI drum channel) is split into on
 
 ## Icons
 
-There are 104 drawn instrument icons, grouped into categories: drums and percussion, keyboards, mallets and bells, guitars and plucked strings, orchestral strings, brass, woodwinds, voice, synths, FX and ambience, and other.
+There are 105 drawn icons, grouped into categories: drums and percussion, keyboards, mallets and bells, guitars and plucked strings, orchestral strings, brass, woodwinds, voice, synths, FX and ambience, and other (a note and a heart, among others).
 
 - **Automatic:** each track's icon is picked from its name (for example "808 Bass" gets the bass icon, "Kick" the kick) or from its General MIDI instrument number. A drum part is named by its drum sound.
 - **Choose your own:** click a track's icon. The picker has a search box and the categories. **Automatic** brings back the picked one.
@@ -129,12 +129,15 @@ The **Scene** panel on the right holds the settings for the whole picture. Doubl
 | **Notes reach up to** | How high the highest note goes on the screen |
 | **Lowest note sits at** | How far up from the bottom the lowest note sits |
 | **Velocity effect** | How much the note's velocity changes its look when it plays, and how fast a hard note-off lets go (note-off velocity, read from the file) |
-| **Pitch bend** | How far pitch bends push the notes that are playing |
+| **Pitch bend** | How far pitch bends push the notes that are playing. At 1, a full bend moves a note 4 semitones; set it to the file's bend range ÷ 4 to match the pitch you hear. A bend moves only notes still sounding, up for a bend up |
 | **Glow** | How much light each note gives off (a "more or less than usual" setting: the glow follows the note's thickness) |
+| **Hit light** | How much a note lightens while it plays. Negative darkens it instead, which keeps notes visible on a light background |
 | **Note thickness** | How thick the notes are |
 | **Icon size** | How big the icon is when a note hits |
+| **Icon lift** | How far the icon sits above its note, × the icon's size: 0 centers it on the note, about 0.4 sets it riding on top |
 | **Audio delay** | Moves the notes earlier or later against the sound, in milliseconds |
 | **Square video (1:1)** | Crops the picture to the middle square. The preview crops too |
+| **Legato icons** | When a track's next note starts before its last icon has faded, the icon glides to the new note over 1/30 s (two frames at 60 fps), growing back from however far it had shrunk, instead of fading out while a new one pops in. A long note under a short one keeps its own icon. Meant for single-line tracks: on a chord track a new note takes over only one of the chord's icons |
 | **Export** | Size, frame rate and video format (see below) |
 
 ## Note editor

@@ -292,6 +292,81 @@ func _initialize() -> void:
 	tl0.icon = "kick"
 	check(app.vis._icon_of(tr0, tl0) == "kick", "a newly chosen icon shows at once (no stale cache)")
 	check(Look.new().icon_size > 1.0 and Look.from_dict({"icon_size": 99}).icon_size <= 6.0, "icon size: bigger by default, kept in range")
+	# ---- hit light, icon lift and legato icons: saved settings
+	# Tested feature: a look saved before these settings loads with the old defaults, their values stay in -1..1 (the scene's and a track's own), and the scene's and a track's own values are saved and reloaded, a track's winning over the scene's.
+	# Check: load looks from dicts (empty, out of range, a track's own), save and reload a look with every setting changed, and read the values back.
+	# Mocks: none.
+	# Test would be deprecated if: Hit light, Icon lift or Legato icons are removed.
+	var fresh := Look.from_dict({})
+	check(is_equal_approx(fresh.hit_light, 0.3) and is_equal_approx(fresh.icon_lift, 0.0) and not fresh.icon_glide, "a look saved before these settings loads with the old hit, icon place and fades")
+	var odd := Look.from_dict({"hit_light": -5, "icon_lift": 9, "icon_glide": true})
+	check(is_equal_approx(odd.hit_light, -1.0) and is_equal_approx(odd.icon_lift, 1.0) and odd.icon_glide, "hit light and icon lift kept in -1..1; legato icons read")
+	var set_look := Look.new()
+	set_look.hit_light = -0.15
+	set_look.icon_lift = 0.4
+	set_look.icon_glide = true
+	var reloaded := Look.from_dict(set_look.to_dict())
+	check(is_equal_approx(reloaded.hit_light, -0.15) and is_equal_approx(reloaded.icon_lift, 0.4) and reloaded.icon_glide, "the scene's hit light, icon lift and legato icons are saved and reloaded")
+	var own := Look.TrackLook.new()
+	own.hit_light = -0.15
+	own.icon_lift = 0.4
+	var saved := Look.TrackLook.from_dict(own.to_dict(), Look.TrackLook.new())
+	check(is_equal_approx(saved.hit_light, -0.15) and is_equal_approx(saved.icon_lift, 0.4) and is_nan(Look.TrackLook.from_dict({}, own).hit_light), "a track's own hit light and icon lift are saved; a track without them follows the scene")
+	var wild := Look.TrackLook.from_dict({"hit_light": 5, "icon_lift": -9}, Look.TrackLook.new())
+	check(is_equal_approx(wild.hit_light, 1.0) and is_equal_approx(wild.icon_lift, -1.0), "a track's own hit light and icon lift kept in -1..1")
+	check(fresh.hit_light_of(saved) == saved.hit_light and fresh.icon_lift_of(Look.TrackLook.new()) == fresh.icon_lift, "a track's own value wins over the scene's; a track without one follows the scene")
+	# ---- hit light, pitch bend, icon lift and legato icons: how a playing note and its icon are drawn
+	# Tested feature: a negative Hit light darkens a playing note; a pitch bend up moves a sounding note up and leaves an ended one still; Icon lift raises the icon by that share of its size; a legato icon takes over only from a note whose icon still shows and would be gone first, then goes on from exactly the place, size (velocity included) and opacity that icon showed, reaching its own over ICON_GLIDE_S without a pop; a non-legato icon is drawn exactly as before.
+	# Check: call the visualizer's drawing helpers (hit_color, bend_shift, icon_center_y, takes_over, icon_shown) with chosen notes, including a hand-off between two velocities, and compare a non-legato icon with the formula from before Legato icons, exactly.
+	# Mocks: none.
+	# Test would be deprecated if: Hit light, pitch bend drawing, Icon lift or Legato icons are removed.
+	check(Visualizer.hit_color(Color(0.5, 0.5, 0.5), -0.15, 1.0).r < 0.5 and is_equal_approx(Visualizer.hit_color(Color(0.5, 0.5, 0.5), 0.3, 1.0).r, 0.8), "a negative hit light darkens a playing note; the default lightens it as before")
+	check(Visualizer.bend_shift(10.0, -0.1) < 0.0 and Visualizer.bend_shift(10.0, 0.05) == 0.0, "a bend up moves a sounding note up (y grows down); an ended note stays put")
+	check(is_equal_approx(Visualizer.icon_center_y(500.0, 100.0, 0.4), 460.0) and is_equal_approx(Visualizer.icon_center_y(500.0, 100.0, 0.0), 500.0), "icon lift raises the icon by that share of its size; 0 keeps it centered")
+	var soft := Visualizer.vel_factor(64, 0.2)
+	var loud := Visualizer.vel_factor(127, 0.2)
+	var old_icon := [1.0, 0.23, 300.0, soft, NAN, 1.0, 1.0] # held 0.23 s, quiet
+	var new_icon := [1.33, 0.3, 280.0, loud, NAN, 1.0, 1.0] # starts while the old one shrinks and fades
+	check(Visualizer.takes_over(old_icon, new_icon) and not Visualizer.takes_over(old_icon, [1.4, 0.3, 280.0, loud, NAN, 1.0, 1.0]) and not Visualizer.takes_over(old_icon, [1.0, 0.3, 280.0, loud, NAN, 1.0, 1.0]), "a note takes over only a later-started icon that still shows")
+	check(not Visualizer.takes_over([0.0, 4.0, 300.0, 1.0, NAN, 1.0, 1.0], [1.0, 0.075, 280.0, 1.0, NAN, 1.0, 1.0]), "a long note under a short one keeps its own icon")
+	var was := Visualizer.icon_shown(old_icon, 0.33)
+	new_icon[4] = was[0]
+	new_icon[5] = was[1]
+	new_icon[6] = was[2]
+	var handed := Visualizer.icon_shown(new_icon, 0.0)
+	var halfway := Visualizer.icon_shown(new_icon, Visualizer.ICON_GLIDE_S / 2.0)
+	var after := Visualizer.icon_shown(new_icon, Visualizer.ICON_GLIDE_S)
+	check(was[1] < soft and was[2] < 1.0 and is_equal_approx(handed[0], was[0]) and is_equal_approx(handed[1], was[1]) and is_equal_approx(handed[2], was[2]), "a legato icon starts exactly as the replaced one showed: place, size with its velocity, opacity")
+	check(halfway[1] > was[1] and halfway[1] < loud and is_equal_approx(after[0], 280.0) and is_equal_approx(after[1], loud) and is_equal_approx(after[2], 1.0), "it reaches its own place and size smoothly over the glide")
+	var steady := true
+	for k in 20:
+		steady = steady and Visualizer.icon_shown(new_icon, Visualizer.ICON_GLIDE_S + k * 0.01)[1] <= loud + 0.0001
+	check(steady and is_equal_approx(Visualizer.icon_shown([0.0, 0.5, 0.0, 1.0, NAN, 1.0, 1.0], 0.0)[1], 0.8), "a legato icon never pops past its size after the glide; a new icon still pops in")
+	# the icon before Legato icons existed (pop in, hold, shrink and fade), exactly
+	var icon_as_before := true
+	for on_t in [0.0, 0.01, 0.05, 0.2, 0.31, 0.35, 0.4, 0.5]:
+		var old_s := 1.0
+		if on_t < 0.0269:
+			old_s = lerpf(0.8, 1.16, on_t / 0.0269)
+		elif on_t < 0.0956:
+			old_s = lerpf(1.16, 1.0, (on_t - 0.0269) / (0.0956 - 0.0269))
+		var old_a := 1.0
+		if on_t > 0.3:
+			old_s = lerpf(1.0, 0.0, clampf((on_t - 0.3) / 0.1667, 0.0, 1.0))
+			old_a = 1.0 - clampf((on_t - 0.3 - 0.0833) / (0.1458 - 0.0833), 0.0, 1.0)
+		old_s *= 0.55 + 100 / 127.0 * 0.5
+		var now_shown := Visualizer.icon_shown([0.0, 0.3, 250.0, Visualizer.vel_factor(100, 0.2), NAN, 1.0, 1.0], on_t)
+		icon_as_before = icon_as_before and now_shown[0] == 250.0 and now_shown[1] == old_s and now_shown[2] == old_a
+	check(icon_as_before, "a non-legato icon is drawn exactly as before, bit for bit")
+	# ---- the heart icon
+	# Tested feature: the icon picker offers a Heart icon.
+	# Check: the generated icon data has a heart shape with its label, in one of the picker's categories.
+	# Mocks: none.
+	# Test would be deprecated if: the Heart icon is removed.
+	var in_picker := false
+	for c in IconData.CATEGORIES:
+		in_picker = in_picker or "heart" in c[1]
+	check(IconData.SHAPES.has("heart") and IconData.LABELS.get("heart") == "Heart" and in_picker, "the heart icon is there, in the picker")
 	# ---- replacing a track from a dropped MIDI: where its notes land
 	var old_notes: Array = [Song.make_note(60, 10.5, 11.0, 100), Song.make_note(62, 12.0, 12.5, 100)] # bar 6 at 120 bpm (2 s a bar)
 	var trimmed: Array = [Song.make_note(60, 0.5, 1.0, 90), Song.make_note(62, 2.0, 2.5, 90)] # the clip starts at the song start

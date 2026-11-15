@@ -16,6 +16,10 @@ extends Node2D
 const WIDTH := 1920.0
 const HEIGHT := 1080.0
 const PLAYHEAD := WIDTH / 2.0
+## Seconds a legato icon takes to glide to the next note (see
+## [member Look.icon_glide]): two frames at 60 fps, so it reads as one icon
+## moving, not as a jump.
+const ICON_GLIDE_S := 2.0 / 60.0
 
 var song: Song
 var look: Look
@@ -137,12 +141,16 @@ func _draw() -> void:
 		var note_h := note_height_for(tl)
 		var vel_strength := look.velocity_of(tl)
 		var glow_amt := look.glow_of(tl)
+		var hit_light := look.hit_light_of(tl)
 		var radius: float = [note_h / 2.0, note_h * 0.28, 2.0][tl.shape]
 		var bend := Song.bend_at(tr, time) * 4.0 * gap * look.bend_of(tl)
 		# notes whose rectangle can reach the screen
 		var from_t := time - PLAYHEAD / px_per_s - tr.longest - 0.5
 		var to_t := time + PLAYHEAD / px_per_s + 0.1
 		var i := Song.first_from(tr, from_t)
+		# for legato icons: the last note before this one, as [its hit icon (see
+		# icon_shown), its effect's index or -1]
+		var last := []
 		while i < tr.notes.size():
 			var n: Song.Note = tr.notes[i]
 			i += 1
@@ -162,7 +170,8 @@ func _draw() -> void:
 			var y := base_y - (n.pitch - song.lowest) * gap + intro_y
 			# playing: light up and dip (more with velocity), then back
 			var on := time - n.start
-			var light := 0.0
+			var lit := 0.0 # 0..1: how far into its hit the note is
+			var light := 0.0 # what its hit adds to its color (Hit light × lit)
 			var dip := 0.0
 			var swell := 0.0
 			var dip_px := 6.0 if vel_strength < 0.01 \
@@ -171,16 +180,17 @@ func _draw() -> void:
 				var off: float = time - (n.start + max(dur, 0.1))
 				var up := _ease(on / 0.17)
 				var down := 1.0 - _ease(off / release_t) if off > 0.0 else 1.0
-				light = 0.3 * up * down
+				# written as before Hit light existed, so old looks render bit for bit
+				light = hit_light * up * down
+				lit = 0.3 * up * down / 0.3
 				dip = dip_px * up * down
 				swell = 0.03 * _ease(on / 0.2)
-				if off < 1.2:
-					y += bend
-			var c := Color(color.r + light, color.g + light, color.b + light, intro)
+				# a Dots track's note sounds to its real end, not just its dot
+				y += bend_shift(bend, time - max(n.end, n.start + 0.1))
+			var c := hit_color(color, light, intro)
 			if dur > 1.0 and on > 0.0:
 				var fade := lerpf(1.0, 0.941, clampf(on / 1.494, 0.0, 1.0))
 				c = Color(c.r * fade, c.g * fade, c.b * fade, c.a)
-			var lit := light / 0.3
 			draw_set_transform(Vector2(x, y + dip), 0.0, Vector2.ONE * (1.0 + swell))
 			_body.bg_color = c
 			_body.set_corner_radius_all(int(w / 2.0) if tl.staccato else int(radius))
@@ -199,10 +209,101 @@ func _draw() -> void:
 				draw_style_box(_sheen, Rect2(inset, -note_h / 2.0 + note_h * 0.12, w - inset * 2.0, note_h * 0.24))
 			draw_set_transform(Vector2.ZERO)
 			# its pulse, at the playhead
-			if on >= 0.0 and on < max(dur - 0.025, 0.065) + 0.17:
-				effects.append([tl, n, y + dip, on, dur, _icon_of(tr, tl)])
+			var hold := maxf(dur - 0.025, 0.065)
+			var icon := [n.start, hold, y + dip, vel_factor(n.velocity, vel_strength), NAN, 1.0, 1.0]
+			if look.icon_glide and on >= 0.0 and not last.is_empty() and takes_over(last[0], icon):
+				# the last note's icon was still showing: it gives way to this
+				# one, which goes on from where, how big and how clear it was
+				if last[1] >= 0:
+					effects[last[1]] = null
+				var from := icon_shown(last[0], n.start - last[0][0])
+				icon[4] = from[0]
+				icon[5] = from[1]
+				icon[6] = from[2]
+			var fx := -1
+			if on >= 0.0 and on < hold + 0.17:
+				fx = effects.size()
+				effects.append([tl, n, icon, on, _icon_of(tr, tl)])
+			if last.is_empty() or n.start > last[0][0]:
+				last = [icon, fx]
 	drawn = shown
 	_draw_effects(effects)
+
+## How far a pitch bend moves a note, in px: [param bend_px] is the bend in
+## px, positive for a bend up, and y grows downward, so a bend up moves the note
+## up. Only a note still sounding moves ([param off]: seconds past its end, < 0
+## while it sounds), so a note that has ended doesn't jump when the next one bends.
+static func bend_shift(bend_px: float, off: float) -> float:
+	return -bend_px if off < 0.0 else 0.0
+
+## A note's color while it plays: [param light] (the look's Hit light, -1..1,
+## times how far into its hit the note is, 0..1) added to each of its red, green
+## and blue, so a negative Hit light darkens it.
+static func hit_color(color: Color, light: float, alpha: float) -> Color:
+	return Color(color.r + light, color.g + light, color.b + light, alpha)
+
+## How much a note's velocity sizes its hit icon: none when the look's Velocity
+## effect ([param strength]) is off.
+static func vel_factor(velocity: int, strength: float) -> float:
+	return 0.55 + velocity / 127.0 * 0.5 if strength > 0.01 else 1.0
+
+## A note's hit icon, as [start (s), hold (s), y (px), velocity factor, then
+## for a legato icon the place, size and opacity it goes on from (else NAN,
+## 1, 1)]. Where it shows [param on] seconds after its note starts, as [y,
+## scale, opacity] (floats, not a Vector3, whose 32-bit parts would round): it
+## pops in (not a legato icon, which blends from the replaced icon's values over
+## [constant ICON_GLIDE_S]), then shrinks and fades after the hold.
+static func icon_shown(icon: Array, on: float) -> Array:
+	var legato := not is_nan(icon[4])
+	var y: float = icon[2]
+	var s: float = icon_scale(on, icon[1], legato) * icon[3]
+	var a := icon_alpha(on, icon[1])
+	if legato:
+		y = legato_blend(on, y, icon[4])
+		s = legato_blend(on, s, icon[5])
+		a = legato_blend(on, a, icon[6])
+	return [y, s, a]
+
+## When a hit icon has faded out completely (its opacity reaches 0).
+static func icon_gone_at(icon: Array) -> float:
+	return icon[0] + icon[1] + 0.1458
+
+## Legato icons: whether the [param new] note's icon takes over from the [param
+## old] one's (both as in icon_shown): it does when the old note started
+## earlier, its icon still shows when the new one starts, and it would be gone
+## no later than the new one's (a long note under a short one keeps its own).
+static func takes_over(old: Array, new: Array) -> bool:
+	return new[0] > old[0] and new[0] < icon_gone_at(old) and icon_gone_at(old) <= icon_gone_at(new)
+
+## The hit icon's scale, before velocity, [param on] seconds into its note,
+## which is held [param hold] seconds: it pops in (not a [param legato] icon,
+## which is the last note's icon going on), then shrinks away after the hold.
+static func icon_scale(on: float, hold: float, legato: bool) -> float:
+	var s := 1.0
+	if not legato:
+		if on < 0.0269:
+			s = lerpf(0.8, 1.16, on / 0.0269)
+		elif on < 0.0956:
+			s = lerpf(1.16, 1.0, (on - 0.0269) / (0.0956 - 0.0269))
+	if on > hold:
+		s = lerpf(1.0, 0.0, clampf((on - hold) / 0.1667, 0.0, 1.0))
+	return s
+
+## The hit icon's opacity [param on] seconds into its note, held [param hold]
+## seconds: full, then fading out after the hold.
+static func icon_alpha(on: float, hold: float) -> float:
+	return 1.0 if on <= hold else 1.0 - clampf((on - hold - 0.0833) / (0.1458 - 0.0833), 0.0, 1.0)
+
+## Where the hit icon's center sits: [param lift] (the look's Icon lift) times
+## the icon's full size [param full] above the note's [param y] (y grows down).
+static func icon_center_y(y: float, full: float, lift: float) -> float:
+	return y - full * lift
+
+## A legato icon's place, size or opacity [param on] seconds into its note:
+## from the replaced icon's value [param from] to its own [param now] over
+## [constant ICON_GLIDE_S], then its own.
+static func legato_blend(on: float, now: float, from: float) -> float:
+	return lerpf(from, now, _ease(on / ICON_GLIDE_S)) if on < ICON_GLIDE_S else now
 
 ## The track's icon, worked out once (not on every frame), and again as soon
 ## as a different one is chosen.
@@ -217,28 +318,18 @@ func _icon_of(tr: Song.Track, tl: Look.TrackLook) -> String:
 ## glow behind it, and it fades out as the note ends.
 func _draw_effects(effects: Array) -> void:
 	for e in effects:
+		if e == null:
+			continue
 		var tl: Look.TrackLook = e[0]
-		var n: Song.Note = e[1]
-		var y: float = e[2]
-		var on: float = e[3]
-		var dur: float = e[4]
-		var kind: String = e[5]
-		var hold: float = max(dur - 0.025, 0.065)
-		var s := 1.0
-		var a := 1.0
-		if on < 0.0269:
-			s = lerpf(0.8, 1.16, on / 0.0269)
-		elif on < 0.0956:
-			s = lerpf(1.16, 1.0, (on - 0.0269) / (0.0956 - 0.0269))
-		if on > hold:
-			var end := on - hold
-			s = lerpf(1.0, 0.0, clampf(end / 0.1667, 0.0, 1.0))
-			a = 1.0 - clampf((end - 0.0833) / (0.1458 - 0.0833), 0.0, 1.0)
-		if look.velocity_of(tl) > 0.01:
-			s *= 0.55 + n.velocity / 127.0 * 0.5
+		var shown_now := icon_shown(e[2], e[3])
+		var y: float = shown_now[0]
+		var s: float = shown_now[1]
+		var a: float = shown_now[2]
+		var kind: String = e[4]
 		var col: Color = tl.color
-		var center := Vector2(PLAYHEAD, y)
-		var size: float = note_height_for(tl) * 2.6 * look.icon_size_of(tl) * s
+		var full: float = note_height_for(tl) * 2.6 * look.icon_size_of(tl)
+		var center := Vector2(PLAYHEAD, icon_center_y(y, full, look.icon_lift_of(tl)))
+		var size: float = full * s
 		if size < 1.0:
 			continue
 		# a soft glow behind the icon: it reaches as far past the icon as a

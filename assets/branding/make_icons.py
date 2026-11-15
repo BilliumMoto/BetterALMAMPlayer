@@ -607,7 +607,14 @@ icon("generic", "Circles")
 ring(0.5, 0.5, 0.32, 1.2, 0.12); circle(0.5, 0.5, 0.13, 0.95)
 icon("note", "Note")
 circle(0.36, 0.74, 0.15); line(0.5, 0.72, 0.5, 0.14, 1.0); poly([(0.5, 0.14), (0.68, 0.24), (0.74, 0.42)], 1.0)
-category("Other", ["generic", "note", "metronome", "speaker", "turntable", "sampler", "loop"])
+icon("heart", "Heart")
+# the classic heart curve (x = 16 sin^3 t, y = 13 cos t - 5 cos 2t - 2 cos 3t - cos 4t),
+# scaled into the square: a solid heart with an outline, readable at icon size
+_hp = [(16 * math.sin(t) ** 3, -(13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)))
+       for t in [2 * math.pi * i / 72 for i in range(72)]]
+_hp = [(0.5 + x / 34 * 0.58, 0.52 + y / 34 * 0.58) for x, y in _hp]
+fill(_hp, 0.95); poly(_hp, 1.0, closed=True)
+category("Other", ["generic", "note", "heart", "metronome", "speaker", "turntable", "sampler", "loop"])
 
 # old names saved in earlier looks keep working
 ALIASES = {"guitar": "guitar", "winds": "flute", "drums": "drumkit", "fx": "sfx", "pluck": "pluck", "strings": "strings"}
@@ -630,7 +637,7 @@ def write_gd():
     out.append("")
     out.append("## [title, [icon names]] in the order the picker shows them.")
     out.append("const CATEGORIES := " + repr([[t, n] for t, n in CATEGORIES]))
-    open(os.path.join(ROOT, "scripts", "core", "icon_data.gd"), "w").write("\n".join(out) + "\n")
+    open(os.path.join(ROOT, "scripts", "core", "icon_data.gd"), "w", encoding="utf-8").write("\n".join(out) + "\n")
 
 def render(shapes, px, color=(247, 185, 85)):
     k = 4

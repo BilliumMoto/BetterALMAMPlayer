@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Hit light.** How much a note lightens while it plays is now a setting (scene and per track), from -1 to 1. Negative darkens a playing note instead, which keeps it visible on a light background, where lightening faded it in. The default, 0.3, is the old look.
+- **Icon lift** (scene and per track): the hit icon can sit above its note, × the icon's size, so it rides on the note instead of covering it. 0, the default, keeps it centered.
+- **Legato icons** (scene): when a track's next note starts before its last icon has faded, the icon glides to the new note over 1/30 s (two frames at 60 fps), growing back from however far it had shrunk, instead of fading out while a new one pops in. A long note under a short one keeps its own icon. Off by default; meant for single-line tracks.
+- **Pitch bend moves notes the right way.** A bend up moved the playing notes down; it now moves them up. A bend also moved every note that had ended in the last 1.2 seconds, so earlier notes jumped when the current one bent; now only notes still sounding move (on a Dots track, to the note's real end), so a note released while bent drops back at its note-off. The Pitch bend slider goes to 3 (at 1, a full bend moves a note 4 semitones).
+- A **Heart** icon, in the other category.
+- `make_icons.py` writes `icon_data.gd` as UTF-8 on every system (on Windows it wrote the system code page, and "Cajón" made the file unreadable).
+
 ## 1.0.11
 
 - **Per-track settings.** Selecting tracks gives the right-hand panel sliders for those tracks alone: where their notes sit (notes reach up to, lowest note sits at), thickness, glow, icon size, velocity effect and pitch bend, plus depth and the lowest and highest note shown. A setting a track hasn't changed follows the scene (its label turns gold once it's the track's own); double-click a slider to follow the scene again. They are saved with the song's look.

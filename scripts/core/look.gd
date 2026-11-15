@@ -10,7 +10,7 @@ enum Shape { PILL, SOFT, SHARP }
 
 class TrackLook:
 	## The settings a track can have of its own, over the scene's.
-	const OWN := ["top_margin", "vertical_offset", "thickness", "glow", "icon_size", "velocity_strength", "pitch_bend_strength"]
+	const OWN := ["top_margin", "vertical_offset", "thickness", "glow", "icon_size", "velocity_strength", "pitch_bend_strength", "hit_light", "icon_lift"]
 
 	var color := Color.WHITE
 	## How fast this track's notes move, relative to the scene speed
@@ -35,6 +35,8 @@ class TrackLook:
 	var icon_size := NAN
 	var velocity_strength := NAN
 	var pitch_bend_strength := NAN
+	var hit_light := NAN
+	var icon_lift := NAN
 
 	func to_dict() -> Dictionary:
 		var d := {
@@ -59,6 +61,10 @@ class TrackLook:
 		for k in OWN:
 			if d.has(k):
 				t.set(k, float(d[k]))
+		# the ones with a fixed range, kept in it as the scene's are
+		for k in ["hit_light", "icon_lift"]:
+			if not is_nan(t.get(k)):
+				t.set(k, clampf(t.get(k), -1.0, 1.0) if is_finite(t.get(k)) else NAN)
 		return t
 
 ## Pixels a second at parallax 1.
@@ -69,6 +75,10 @@ var vertical_offset := -192.0
 var top_margin := 880.0
 var velocity_strength := 0.2
 var pitch_bend_strength := 0.5
+## How much a note lightens while it plays, added to each of its red, green
+## and blue (0..1 scale). Negative darkens it instead: on a light background,
+## lightening fades a note into the background. -1..1.
+var hit_light := 0.3
 ## How much notes glow while they play, and how thick they are (× the
 ## default, which follows the note spacing).
 var glow := 0.6
@@ -76,6 +86,15 @@ var thickness := 1.0
 ## How big the track icon is when a note hits (× a size that follows the
 ## note thickness).
 var icon_size := 1.6
+## How far the track icon sits above its note while it plays, × the icon's
+## size (0: centered on the note; about 0.4: riding on top of it). -1..1.
+var icon_lift := 0.0
+## Legato icons: when a track's next note starts before the last note's icon
+## has faded, that icon glides to the new note (over [constant
+## Visualizer.ICON_GLIDE_S]) instead of fading out while a new one pops in.
+## Meant for single-line (monophonic) tracks: on a chord track, a new note
+## takes over only one of the chord's icons.
+var icon_glide := false
 ## Seconds the notes are shifted against the audio (+: notes later).
 var audio_offset := 0.0
 var square := false
@@ -124,6 +143,10 @@ func velocity_of(tl: TrackLook) -> float:
 	return velocity_strength if is_nan(tl.velocity_strength) else tl.velocity_strength
 func bend_of(tl: TrackLook) -> float:
 	return pitch_bend_strength if is_nan(tl.pitch_bend_strength) else tl.pitch_bend_strength
+func hit_light_of(tl: TrackLook) -> float:
+	return hit_light if is_nan(tl.hit_light) else tl.hit_light
+func icon_lift_of(tl: TrackLook) -> float:
+	return icon_lift if is_nan(tl.icon_lift) else tl.icon_lift
 
 static func default_track(i: int, count: int) -> TrackLook:
 	var t := TrackLook.new()
@@ -150,8 +173,9 @@ func to_dict() -> Dictionary:
 	return {
 		"version": 3, "speed": speed, "vertical_offset": vertical_offset,
 		"top_margin": top_margin, "velocity_strength": velocity_strength,
-		"pitch_bend_strength": pitch_bend_strength, "audio_offset": audio_offset,
+		"pitch_bend_strength": pitch_bend_strength, "hit_light": hit_light, "audio_offset": audio_offset,
 			"glow": glow, "thickness": thickness, "icon_size": icon_size,
+		"icon_lift": icon_lift, "icon_glide": icon_glide,
 		"square": square, "export_height": export_height, "export_fps": export_fps, "export_format": export_format, "export_quality": export_quality, "export_smaller": export_smaller, "background": background, "tracks": tr, "order": order,
 	}
 
@@ -163,9 +187,14 @@ static func from_dict(d: Dictionary) -> Look:
 	l.velocity_strength = float(d.get("velocity_strength", l.velocity_strength))
 	l.pitch_bend_strength = float(d.get("pitch_bend_strength", l.pitch_bend_strength))
 	l.audio_offset = float(d.get("audio_offset", l.audio_offset))
+	var hl := float(d.get("hit_light", l.hit_light))
+	l.hit_light = clampf(hl, -1.0, 1.0) if is_finite(hl) else 0.3
 	l.glow = float(d.get("glow", l.glow))
 	l.thickness = float(d.get("thickness", l.thickness))
 	l.icon_size = clampf(float(d.get("icon_size", l.icon_size)), 0.3, 6.0)
+	var il := float(d.get("icon_lift", l.icon_lift))
+	l.icon_lift = clampf(il, -1.0, 1.0) if is_finite(il) else 0.0
+	l.icon_glide = bool(d.get("icon_glide", false))
 	l.square = bool(d.get("square", false))
 	l.export_height = int(d.get("export_height", 1080)) if int(d.get("export_height", 1080)) in [1080, 1440, 2160] else 1080
 	l.export_fps = int(d.get("export_fps", 60)) if int(d.get("export_fps", 60)) in [24, 30, 60, 120] else 60

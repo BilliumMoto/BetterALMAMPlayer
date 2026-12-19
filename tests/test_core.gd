@@ -134,5 +134,61 @@ func _initialize() -> void:
 		saved = again.edits()
 	check(stable, "same-named tracks: edits don't multiply over 8 save and load cycles")
 	check(JSON.stringify(saved).length() < 500, "same-named tracks: the saved edits stay tiny")
+	# ---- a note's own pitch bends
+	# Tested feature: Song.bends_within gives a note's pitch bend from its start to its end, gliding and holding as bend_at does, and never shows a neighbor's bend: not where notes touch (with two events there or one, also late in a long song, where times are rounded more, or after an edit was saved, which rounds notes to the millisecond) and not after the note's end.
+	# Check: read the bends of notes over hand-made event lists and compare the points: touching notes with two events and with one at the shared time, a long gap, a note starting or ending between events, events outside the note, none at all.
+	# Mocks: none.
+	# Test would be deprecated if: Wavy notes no longer draws a note along its bend events.
+	var bent := Song.Track.new()
+	bent.bends = [Vector2(1.0, 0.0), Vector2(1.1, 0.5), Vector2(1.2, 0.25), Vector2(1.2, -0.5), Vector2(1.3, 0.0)]
+	check(Song.bends_within(bent, 1.0, 1.2) == PackedVector2Array([Vector2(1.0, 0.0), Vector2(1.1, 0.5), Vector2(1.2, 0.25)]), "bends: a note ends on its own last bend, not on the next note's first")
+	check(Song.bends_within(bent, 1.2, 1.3) == PackedVector2Array([Vector2(1.2, -0.5), Vector2(1.3, 0.0)]), "bends: the next note starts on its own first bend")
+	check(Song.bends_within(bent, 0.0, 0.5) == PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.5, 0.0)]) and Song.bends_within(Song.Track.new(), 0.0, 0.5) == PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.5, 0.0)]), "bends: a note before the first event, or on a track with none, is level")
+	bent.bends = [Vector2(1.0, 0.5), Vector2(2.0, 0.0)]
+	check(Song.bends_within(bent, 1.0, 3.0) == PackedVector2Array([Vector2(1.0, 0.5), Vector2(2.0, 0.5), Vector2(2.0, 0.0), Vector2(3.0, 0.0)]), "bends: a value holds across a long gap, then steps")
+	check(Song.bends_within(bent, 1.0, 1.5) == PackedVector2Array([Vector2(1.0, 0.5), Vector2(1.5, 0.5)]), "bends: a value still held at the note's end stops there")
+	bent.bends = [Vector2(1.0, 0.0), Vector2(1.1, 0.4), Vector2(1.2, 0.8)]
+	var midway := Song.bends_within(bent, 1.05, 1.15)
+	check(midway.size() == 3 and is_equal_approx(midway[0].y, Song.bend_at(bent, 1.05)) and midway[1].is_equal_approx(Vector2(1.1, 0.4)) and midway[2].is_equal_approx(Vector2(1.15, 0.4)), "bends: a note starting between two events starts where the bend is then; one ending before an event doesn't glide toward it")
+	bent.bends = [Vector2(0.5, 0.0), Vector2(1.1, 1.0)]
+	check(Song.bends_within(bent, 1.05, 1.5) == PackedVector2Array([Vector2(1.05, 0.0), Vector2(1.1, 0.0), Vector2(1.1, 1.0), Vector2(1.5, 1.0)]), "bends: a note starting late in a long gap between events still steps, as bend_at does")
+	bent.notes = [Song.make_note(60, 1.0, 2.0, 100), Song.make_note(62, 2.0, 3.0, 100)]
+	for before in [[], [Vector2(0.0, 0.0)], [Vector2(1.95, 0.0)]]: # what comes before the next note's bend
+		bent.bends.assign(before + [Vector2(2.0, -1.0), Vector2(2.1, 0.0)])
+		check(Song.bends_within(bent, 1.0, 2.0)[-1] == Vector2(2.0, 0.0) and Song.bends_within(bent, 2.0, 3.0)[0] == Vector2(2.0, -1.0), "bends: a single event where notes touch is the next note's (%d events before it)" % before.size())
+	bent.notes = [Song.make_note(60, 1.0, 2.0, 100)]
+	check(Song.bends_within(bent, 1.0, 2.0)[-1] == Vector2(2.0, -1.0), "bends: with no note after it, it is the note's own")
+	var late := true
+	for i in 200:
+		var at := 1100.0 + i * 0.7001
+		bent.bends = [Vector2(at - 0.05, 0.5), Vector2(at, 0.5), Vector2(at, -0.25), Vector2(at + 0.05, 0.0)]
+		late = late and Song.bends_within(bent, at - 0.5, at)[-1].y == 0.5 and Song.bends_within(bent, at, at + 0.5)[0].y == -0.25
+	check(late, "bends: touching notes keep their own bends 18 minutes into a song")
+	# the same after edits, which are saved to the millisecond
+	var edited := Song.new()
+	edited.tracks = [Song.Track.new()]
+	edited.tracks[0].name = "Lead"
+	for i in 8:
+		edited.tracks[0].notes.append(Song.make_note(60 + i % 2, i * 0.234375, (i + 1) * 0.234375, 100))
+		# each note goes from -0.5 to 0.5, so its neighbors' bends are opposite to its own
+		edited.tracks[0].bends.append_array([Vector2(i * 0.234375, -0.5), Vector2(i * 0.234375 + 0.1171875, 0.0), Vector2((i + 1) * 0.234375, 0.5)])
+	edited.finish()
+	for i in range(0, 8, 2):
+		edited.tracks[0].notes[i].velocity = 90
+	var reopened := Song.new()
+	reopened.tracks = [Song.Track.new()]
+	reopened.tracks[0].name = "Lead"
+	for i in 8:
+		reopened.tracks[0].notes.append(Song.make_note(60 + i % 2, i * 0.234375, (i + 1) * 0.234375, 100))
+	reopened.tracks[0].bends = edited.tracks[0].bends
+	reopened.finish()
+	reopened.apply_edits(JSON.parse_string(JSON.stringify(edited.edits())))
+	var apart := reopened.tracks[0].notes.size() == 8
+	var moved := false
+	for n in reopened.tracks[0].notes:
+		var pts := Song.bends_within(reopened.tracks[0], n.start, n.end)
+		moved = moved or n.start != roundf(n.start / 0.234375) * 0.234375
+		apart = apart and pts[0].y == -0.5 and pts[-1].y == 0.5 and pts.size() == 3
+	check(apart and moved, "bends: touching notes keep their own bends after an edit is saved and reopened")
 	print("FAILS: ", fails)
 	quit(1 if fails else 0)

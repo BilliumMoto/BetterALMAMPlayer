@@ -486,8 +486,12 @@ func _heartbeat() -> void:
 	if f == null:
 		return
 	var t0 := Time.get_ticks_msec()
-	while _hb_on:
-		OS.delay_msec(1000)
+	while true:
+		# in short steps, so closing the app doesn't wait a whole second for it
+		for i in 20:
+			OS.delay_msec(50)
+			if not _hb_on:
+				return
 		var now := Time.get_ticks_msec()
 		f.store_line("%6d s  silent %5d ms  frame %d  playing %s  at %.1f s  video %d MB" % [(now - t0) / 1000,
 				now - _beat_ms if _beat_ms > 0 else 0, Engine.get_frames_drawn(), playing, _clock,
@@ -933,7 +937,7 @@ func _rebuild_track_panel() -> void:
 			func(i, v): _track_look_of(i).hit_light = v, func(i): _track_look_of(i).hit_light = NAN, "", not is_nan(tl0.hit_light))
 	_track_slider("Velocity effect", 0.0, 1.0, 0.01, l.velocity_of(tl0), l.velocity_strength,
 			func(i, v): _track_look_of(i).velocity_strength = v, func(i): _track_look_of(i).velocity_strength = NAN, "", not is_nan(tl0.velocity_strength))
-	_track_slider("Pitch bend", 0.0, 3.0, 0.01, l.bend_of(tl0), l.pitch_bend_strength,
+	_track_slider("Pitch bend", 0.0, 24.0, 0.01, l.bend_of(tl0), l.pitch_bend_strength,
 			func(i, v): _track_look_of(i).pitch_bend_strength = v, func(i): _track_look_of(i).pitch_bend_strength = NAN, "", not is_nan(tl0.pitch_bend_strength))
 	_track_box.add_child(_section("Notes shown"))
 	_track_slider("Lowest note", 0, 127, 1, tl0.low, 0,
@@ -1397,7 +1401,7 @@ func _rebuild_scene() -> void:
 	_slider("Notes reach up to", 200, 1080, 1, l.top_margin, func(v): l.top_margin = v, "px", dflt.top_margin)
 	_slider("Lowest note sits at", 0, 700, 1, -l.vertical_offset, func(v): l.vertical_offset = -v, "px up", -dflt.vertical_offset)
 	_slider("Velocity effect", 0, 1, 0.01, l.velocity_strength, func(v): l.velocity_strength = v, "note on & off", dflt.velocity_strength)
-	_slider("Pitch bend", 0, 3, 0.01, l.pitch_bend_strength, func(v): l.pitch_bend_strength = v, "", dflt.pitch_bend_strength)
+	_slider("Pitch bend", 0, 24, 0.01, l.pitch_bend_strength, func(v): l.pitch_bend_strength = v, "", dflt.pitch_bend_strength)
 	_slider("Glow", 0, 1.5, 0.01, l.glow, func(v): l.glow = v, "×", dflt.glow)
 	_slider("Hit light", -1, 1, 0.01, l.hit_light, func(v): l.hit_light = v, "", dflt.hit_light)
 	_slider("Note thickness", 0.4, 2.0, 0.01, l.thickness, func(v): l.thickness = v, "×", dflt.thickness)
@@ -1415,6 +1419,12 @@ func _rebuild_scene() -> void:
 	glide.button_pressed = l.icon_glide
 	glide.toggled.connect(func(on): l.icon_glide = on; _changed())
 	_scene_box.add_child(glide)
+	var wavy := CheckButton.new()
+	wavy.text = "Wavy notes"
+	wavy.tooltip_text = "Notes whose pitch bends are drawn along their pitch, as one curved band, and the icons ride on the line."
+	wavy.button_pressed = l.wavy
+	wavy.toggled.connect(func(on): l.wavy = on; _changed())
+	_scene_box.add_child(wavy)
 	_scene_box.add_child(_section("Export"))
 	var qrow := HBoxContainer.new()
 	var res := _dropdown()
@@ -1871,8 +1881,13 @@ func _on_export_finished(ok: bool, message: String) -> void:
 	else:
 		_status.text = message
 
+## The heartbeat thread reads the app and the engine, so it must have ended
+## before they go: left running, it could crash the app as it closed.
+func _exit_tree() -> void:
+	_hb_on = false
+	if _hb != null and _hb.is_started():
+		_hb.wait_to_finish()
+
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PREDELETE and _hb != null:
-		_hb_on = false
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_save_now()

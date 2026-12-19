@@ -95,6 +95,11 @@ var icon_lift := 0.0
 ## Meant for single-line (monophonic) tracks: on a chord track, a new note
 ## takes over only one of the chord's icons.
 var icon_glide := false
+## Wavy notes: a note whose pitch bends is drawn along its pitch, as one curved
+## band, before, while and after it plays, instead of a straight note that moves
+## as it bends. The track's icon then rides on the note's line and only fades
+## where it stops. Dots tracks are drawn as without it.
+var wavy := false
 ## Seconds the notes are shifted against the audio (+: notes later).
 var audio_offset := 0.0
 var square := false
@@ -175,7 +180,7 @@ func to_dict() -> Dictionary:
 		"top_margin": top_margin, "velocity_strength": velocity_strength,
 		"pitch_bend_strength": pitch_bend_strength, "hit_light": hit_light, "audio_offset": audio_offset,
 			"glow": glow, "thickness": thickness, "icon_size": icon_size,
-		"icon_lift": icon_lift, "icon_glide": icon_glide,
+		"icon_lift": icon_lift, "icon_glide": icon_glide, "wavy": wavy,
 		"square": square, "export_height": export_height, "export_fps": export_fps, "export_format": export_format, "export_quality": export_quality, "export_smaller": export_smaller, "background": background, "tracks": tr, "order": order,
 	}
 
@@ -195,6 +200,7 @@ static func from_dict(d: Dictionary) -> Look:
 	var il := float(d.get("icon_lift", l.icon_lift))
 	l.icon_lift = clampf(il, -1.0, 1.0) if is_finite(il) else 0.0
 	l.icon_glide = bool(d.get("icon_glide", false))
+	l.wavy = bool(d.get("wavy", false))
 	l.square = bool(d.get("square", false))
 	l.export_height = int(d.get("export_height", 1080)) if int(d.get("export_height", 1080)) in [1080, 1440, 2160] else 1080
 	l.export_fps = int(d.get("export_fps", 60)) if int(d.get("export_fps", 60)) in [24, 30, 60, 120] else 60

@@ -507,3 +507,54 @@ static func bend_at(track: Track, time: float) -> float:
 	if b.x - a.x > 0.12:
 		return a.y
 	return lerpf(a.y, b.y, (time - a.x) / max(b.x - a.x, 0.0001))
+
+## How far apart two times can be, in seconds, and still mean the same moment:
+## edited notes are saved to the millisecond, and bend events have 32-bit times.
+const SAME_MOMENT := 0.0006
+
+## Whether a note of [param track] starts at [param time].
+static func note_starts_at(track: Track, time: float) -> bool:
+	var i := first_from(track, time - SAME_MOMENT)
+	return i < track.notes.size() and track.notes[i].start <= time + SAME_MOMENT
+
+## The pitch bend over a note, from [param start] to [param end], as points of
+## time and bend (-1…1). It glides and holds as [method bend_at] does, but never
+## shows a neighbor's bend: where notes touch, the last event at [param start]
+## and the first one at [param end] are this note's own, a single event at
+## [param end] is the next note's (if one starts there), and the bend stays as
+## it is after the note's last event, whatever comes after its end. Only events
+## on exactly the same tick count as two: with ticks under [constant SAME_MOMENT],
+## a last event one tick before the next note's first one is taken for that one's.
+static func bends_within(track: Track, start: float, end: float) -> PackedVector2Array:
+	var bends := track.bends
+	var lo := 0
+	var hi := bends.size()
+	while lo < hi:
+		var mid := (lo + hi) / 2
+		if bends[mid].x <= start + SAME_MOMENT:
+			lo = mid + 1
+		else:
+			hi = mid
+	var first := bend_at(track, start)
+	var from := -INF # the event before the next one
+	if lo > 0:
+		from = bends[lo - 1].x
+		if from >= start - SAME_MOMENT:
+			first = bends[lo - 1].y
+	var out := PackedVector2Array([Vector2(start, first)])
+	while lo < bends.size() and bends[lo].x <= end + SAME_MOMENT:
+		var b := bends[lo]
+		var glides := b.x - from <= 0.12 # as bend_at: a glide only between close events
+		if b.x >= end - SAME_MOMENT:
+			var single := lo + 1 >= bends.size() or bends[lo + 1].x > b.x
+			if glides and not (single and note_starts_at(track, end)):
+				out.append(Vector2(end, b.y))
+			break
+		if not glides:
+			out.append(Vector2(b.x, out[-1].y))
+		out.append(b)
+		from = b.x
+		lo += 1
+	if out[-1].x < end - SAME_MOMENT:
+		out.append(Vector2(end, out[-1].y))
+	return out

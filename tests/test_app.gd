@@ -3,6 +3,23 @@ var fails := 0
 func check(ok: bool, what: String) -> void:
 	print(("ok   " if ok else "FAIL ") + what)
 	if not ok: fails += 1
+
+## A Visualizer that keeps the icons it would draw (see Wavy notes' tests).
+class IconSpy extends Visualizer:
+	var seen: Array = []
+	var bands_drawn := 0
+	func _draw_effects(effects: Array) -> void:
+		seen = effects
+	func _draw_band(band: Visualizer.Band, color: Color, grow := 0.0, glow_px := 0.0, glow := Color()) -> void:
+		bands_drawn += 1
+		super(band, color, grow, glow_px, glow)
+	func draw_at(tree: SceneTree, t: float) -> void:
+		seen = []
+		bands_drawn = 0
+		time = t
+		await tree.process_frame
+		await tree.process_frame
+
 func _initialize() -> void:
 	var scene = load("res://scenes/app.tscn").instantiate()
 	root.add_child(scene)
@@ -358,6 +375,197 @@ func _initialize() -> void:
 		var now_shown := Visualizer.icon_shown([0.0, 0.3, 250.0, Visualizer.vel_factor(100, 0.2), NAN, 1.0, 1.0], on_t)
 		icon_as_before = icon_as_before and now_shown[0] == 250.0 and now_shown[1] == old_s and now_shown[2] == old_a
 	check(icon_as_before, "a non-legato icon is drawn exactly as before, bit for bit")
+	# ---- Wavy notes: the saved switch and the sliders' range
+	# Tested feature: Wavy notes is off in a look saved without it, is saved and reloaded, and its switch in the scene panel sets it; the Pitch bend sliders (the scene's and a track's own) reach 24.
+	# Check: load looks from dicts, toggle the switch in the rebuilt scene panel, and read the range of both sliders.
+	# Mocks: none.
+	# Test would be deprecated if: Wavy notes is removed, or the bend range a file can ask for changes.
+	var wavy_look := Look.new()
+	wavy_look.wavy = true
+	check(not Look.from_dict({}).wavy and Look.from_dict(wavy_look.to_dict()).wavy, "Wavy notes is off in an older look, and is saved and reloaded")
+	app._rebuild_scene()
+	var wavy_switch: CheckButton = null
+	for c in app._scene_box.get_children():
+		if c is CheckButton and c.text == "Wavy notes":
+			wavy_switch = c
+	check(wavy_switch != null and not wavy_switch.button_pressed, "the Wavy notes switch is in the scene panel, off")
+	wavy_switch.button_pressed = true
+	check(app.project.look.wavy, "the switch turns Wavy notes on")
+	wavy_switch.button_pressed = false
+	check(not app.project.look.wavy, "and off")
+	app.toggle_track_selected(0, false)
+	for box in [app._scene_box, app._track_box]:
+		var bend_slider: HSlider = null
+		for i in box.get_child_count():
+			var c = box.get_child(i)
+			if c is HBoxContainer and c.get_child(0) is Label and c.get_child(0).text == "Pitch bend":
+				bend_slider = box.get_child(i + 1)
+		check(bend_slider != null and bend_slider.max_value == 24.0, "the %s Pitch bend slider reaches 24" % ("scene's" if box == app._scene_box else "track's"))
+	app.toggle_track_selected(0, false)
+	# ---- Wavy notes: a note's line, and the icon on it
+	# Tested feature: with Wavy notes, a note whose pitch bends has a line along its pitch, the same at any moment; the icon sits on the line at the playhead with no movement of its own, gives way at once to the track's next note (all of a chord's icons do, but not a long note's under a short one), and fades where the line stops. A level note stays put whatever comes after it. A track shown as dots, and every track with it off, keeps its icon as before.
+	# Check: draw two touching bent notes at chosen times, catch the icons that would be drawn, and compare their places with the notes' pitch, bend and dip at those times, also with Wavy notes off; count the bands drawn; the same for level notes just before a bend, for a chord followed by a note, for notes that end together, and for a long note under a short one, also after some of them were edited, saved and reopened; check line_icon_shown and the line helpers directly.
+	# Mocks: the icon drawing is replaced by one that keeps the list it is given.
+	# Test would be deprecated if: Wavy notes is removed, or icons stop riding on the line.
+	var up := Song.Track.new()
+	up.name = "Lead"
+	up.notes = [Song.make_note(60, 1.0, 2.0, 100), Song.make_note(64, 2.0, 2.5, 100)]
+	for i in 21:
+		up.bends.append(Vector2(1.0 + i * 0.05, i * 0.01)) # a steady bend to 0.2 over the first note
+	up.bends.append(Vector2(2.0, -0.1)) # the second note starts below its pitch
+	up.bends.append(Vector2(2.1, 0.0))
+	var wavy_song := Song.new()
+	wavy_song.tracks = [up]
+	wavy_song.refresh()
+	var spy := IconSpy.new()
+	spy.song = wavy_song
+	spy.look = Look.new()
+	spy.look.wavy = true
+	spy.look.pitch_bend_strength = 1.0
+	spy.look.velocity_strength = 0.0
+	var dip := 6.0 # how far a held note sinks when velocity has no effect
+	root.add_child(spy)
+	var lead := spy.look.track_look("Lead", 0, 1)
+	var gap := spy.spacing_for(lead)
+	var ground := Visualizer.HEIGHT + spy.look.offset_of(lead)
+	var full_bend := 4.0 * gap # how far a full bend moves a note
+	await spy.draw_at(self, 1.75)
+	check(spy.seen.size() == 1 and absf(spy.seen[0][2][2] - (ground - 0.15 * full_bend + dip)) < 0.01, "in a long note, the icon is on the line at the playhead, sunk with it")
+	await spy.draw_at(self, 1.999)
+	var before_touch: float = spy.seen[-1][2][2]
+	await spy.draw_at(self, 2.0)
+	var alive := spy.seen.filter(func(e): return e != null)
+	check(absf(before_touch - (ground - 0.1998 * full_bend + dip)) < 0.01, "just before the next note, it is still on the first note's line")
+	check(alive.size() == 1 and alive[0][1] == up.notes[1] and absf(alive[0][2][2] - (ground - (4.0 * gap - 0.1 * full_bend))) < 0.05 and Visualizer.line_icon_shown(alive[0][2], 0.0) == [alive[0][2][2], alive[0][2][3], 1.0], "where notes touch, the first one's icon gives way and the next is on its own line at once")
+	await spy.draw_at(self, 2.55)
+	var ending: Array = spy.seen.filter(func(e): return e != null)
+	var fading := Visualizer.line_icon_shown(ending[0][2], ending[0][3])
+	check(ending.size() == 1 and fading[0] >= ground - 4.0 * gap and fading[0] <= ground - 4.0 * gap + dip and is_equal_approx(fading[2], 0.5) and Visualizer.line_icon_shown([0.0, 0.5, 300.0, 0.9, NAN, 1.0, 1.0], 0.7) == [300.0, 0.9, 0.0], "past the note's end the icon stays where the line stopped and fades out")
+	await spy.draw_at(self, 1.0)
+	var hit_y: float = spy.seen[0][2][2]
+	await spy.draw_at(self, 1.085) # halfway through the dip
+	check(absf(hit_y - ground) < 0.01 and absf(spy.seen[0][2][2] - (ground - 0.017 * full_bend + dip / 2.0)) < 0.01, "the icon sinks smoothly with its note when it is hit")
+	check(spy.bands_drawn == 4, "both notes are drawn as bands, each with its highlight")
+	lead.staccato = true
+	await spy.draw_at(self, 1.05)
+	check(spy.seen.size() == 1 and not spy.seen[0][5] and spy.bands_drawn == 0, "a track shown as dots keeps its icon as before")
+	lead.staccato = false
+	spy.look.wavy = false
+	await spy.draw_at(self, 1.75)
+	check(spy.seen.size() == 1 and not spy.seen[0][5] and spy.bands_drawn == 0 and absf(spy.seen[0][2][2] - (ground - 0.15 * full_bend + dip)) < 0.01 and is_equal_approx(spy.seen[0][2][1], 0.975), "with Wavy notes off, the whole note moves with its bend, and its icon with it, as before")
+	# a bend that starts after a level note ends
+	spy.look.wavy = true
+	for ends in [2.0, 1.05]: # a long note, and one shorter than its hit
+		up.notes = [Song.make_note(60, 1.0, ends, 100), Song.make_note(64, ends + 0.05, 3.0, 100)]
+		up.bends = [Vector2(ends - 0.04, 0.0), Vector2(ends + 0.05, -1.0)]
+		spy.refresh()
+		await spy.draw_at(self, ends - 0.005)
+		var sounding: float = spy.seen[0][2][2]
+		await spy.draw_at(self, ends + 0.03)
+		check(sounding >= ground and sounding <= ground + dip and spy.seen[0][2][2] >= ground and spy.seen[0][2][2] <= ground + dip, "a level note (%.2f s) doesn't move toward the next note's bend, nor after it ends" % (ends - 1.0))
+	# a chord, then one note
+	up.notes = [Song.make_note(60, 1.0, 2.0, 100), Song.make_note(62, 1.0, 2.0, 100), Song.make_note(64, 1.0, 2.0, 100), Song.make_note(64, 2.0, 3.0, 100)]
+	up.bends = []
+	spy.refresh()
+	await spy.draw_at(self, 1.5)
+	var chord := spy.seen.filter(func(e): return e != null).size()
+	await spy.draw_at(self, 2.02)
+	check(chord == 3 and spy.seen.filter(func(e): return e != null).size() == 1, "a chord shows an icon on each note, and all of them give way to the next note's")
+	# a rolled chord let go together, and a long note under a short one
+	up.notes = [Song.make_note(60, 0.1, 0.7, 100), Song.make_note(62, 0.15, 0.7, 100), Song.make_note(64, 0.2, 0.7, 100)]
+	spy.refresh()
+	await spy.draw_at(self, 0.4)
+	check(spy.seen.filter(func(e): return e != null).size() == 1, "of notes that end together, only the last one's icon stays")
+	up.notes = [Song.make_note(60, 1.0, 3.0, 100), Song.make_note(64, 1.5, 1.8, 100)]
+	spy.refresh()
+	await spy.draw_at(self, 1.6)
+	check(spy.seen.filter(func(e): return e != null).size() == 2, "a long note under a short one keeps its own icon")
+	# the same icons once some of the notes were edited, saved and reopened, which
+	# rounds those to the millisecond
+	var sixteenth := 0.1171875
+	var mixed := [[60, 0, 4], [64, 0, 4], [67, 0, 4], # a chord
+		[62, 4, 8], [65, 4, 8], [69, 4, 8], # the next one, touching it
+		[60, 8, 11], [62, 9, 11], [64, 10, 11], # notes let go together
+		[48, 11, 19], [72, 13, 14], [74, 14, 15]] # short notes over a long one
+	var icons_at := []
+	for edited in [[], [1, 4, 7, 10], [0, 3, 6, 9], [2, 5, 8, 11]]:
+		var songs: Array[Song] = []
+		for k in 2:
+			songs.append(Song.new())
+			songs[k].tracks = [Song.Track.new()]
+			songs[k].tracks[0].name = "Up"
+			for m in mixed:
+				songs[k].tracks[0].notes.append(Song.make_note(m[0], m[1] * sixteenth, m[2] * sixteenth, 100))
+			songs[k].finish()
+		for n in songs[0].tracks[0].notes:
+			if mixed.find_custom(func(m): return m[0] == n.pitch and absf(m[1] * sixteenth - n.start) < 0.001) in edited:
+				n.velocity = 90
+		songs[1].apply_edits(JSON.parse_string(JSON.stringify(songs[0].edits())))
+		up.notes = songs[1].tracks[0].notes
+		spy.refresh()
+		var seen_pitches := []
+		for step in 19:
+			await spy.draw_at(self, (step + 0.5) * sixteenth)
+			var keys := spy.seen.filter(func(e): return e != null).map(func(e): return e[1].pitch)
+			keys.sort()
+			seen_pitches.append(keys)
+		icons_at.append(seen_pitches)
+	check(icons_at[0][1] == [60, 64, 67] and icons_at[0][5] == [62, 65, 69] and icons_at[0][10] == [64] and icons_at[0][14] == [48, 74] and icons_at[1] == icons_at[0] and icons_at[2] == icons_at[0] and icons_at[3] == icons_at[0], "editing, saving and reopening notes doesn't change which icons show")
+	# Tested feature: a note's band is worked out once and kept, and again when something it depends on changes.
+	# Check: draw a bent note twice and see the same band; change the scene's speed, then the note's length, and see a new one each time, as long as the note is now.
+	# Mocks: the icon drawing is replaced, as above.
+	# Test would be deprecated if: bands are no longer kept between pictures.
+	up.notes = [Song.make_note(60, 1.0, 2.0, 100)]
+	up.bends = [Vector2(1.0, 0.0), Vector2(1.1, 0.5), Vector2(1.2, 0.0)]
+	await spy.draw_at(self, 1.5)
+	var first_band: Visualizer.Band = spy._bands[up.notes[0]][2]
+	await spy.draw_at(self, 1.6)
+	check(spy._bands[up.notes[0]][2] == first_band, "a note's band is kept from one picture to the next")
+	spy.look.speed *= 2.0
+	await spy.draw_at(self, 1.6)
+	var faster: Array = spy._bands[up.notes[0]]
+	up.notes[0].end = 1.8
+	await spy.draw_at(self, 1.6)
+	var shorter: Array = spy._bands[up.notes[0]]
+	var pace := spy.look.speed * lead.parallax
+	check(faster[2] != first_band and is_equal_approx(faster[1][-1].x, pace) and is_equal_approx(shorter[1][-1].x, 0.8 * pace), "a new speed or length gives a new band, as long as the note is now")
+	up.bends = [Vector2(1.0, 0.0)] # back to the two touching notes' steady bend
+	for i in 20:
+		up.bends.append(Vector2(1.05 + i * 0.05, 0.01 + i * 0.01))
+	up.bends.append(Vector2(2.1, 0.0))
+	spy.queue_free()
+	var line := Visualizer.wavy_curve(up, 1.0, 2.0, 400.0, 400.0, 100.0)
+	check(line[0] == Vector2.ZERO and line[-1].is_equal_approx(Vector2(400.0, -20.0)) and is_equal_approx(Visualizer.curve_y(line, 200.0), -10.0), "the line follows the bend: up for a bend up, from the note's start to its end")
+	check(Visualizer.wavy_curve(up, 3.0, 4.0, 400.0, 400.0, 100.0).is_empty(), "a note whose pitch never moves has no line: it is drawn as a plain note")
+	var cut := Visualizer.trim_curve(PackedVector2Array([Vector2(0, 0), Vector2(30, 40), Vector2(80, 40)]), 25.0)
+	check(cut.size() == 3 and cut[0].is_equal_approx(Vector2(15, 20)) and cut[2].is_equal_approx(Vector2(55, 40)), "trimming a line cuts its ends by their length along it")
+	# ---- Wavy notes: the band drawn along a line
+	# Tested feature: the band along a note's line keeps its thickness all the way: rounded ends, an outer corner that goes round in an arc, and edges of as many points each, also where they meet at a pointed end.
+	# Check: work out the edges for a level line, a smooth glide, sudden steps both ways and a line shorter than its ends; measure how far from the line their points lie.
+	# Mocks: none.
+	# Test would be deprecated if: Wavy notes no longer draws a note as a band along a line.
+	for shape in [["a level line", [Vector2(0, 0), Vector2(100, 0)]], ["a glide", [Vector2(0, 0), Vector2(40, 0), Vector2(60, -50), Vector2(100, -50)]], ["a step up", [Vector2(0, 0), Vector2(50, 0), Vector2(50, -80), Vector2(100, -80)]], ["a step down", [Vector2(0, 0), Vector2(50, 0), Vector2(50, 80), Vector2(100, 80)]], ["a short line", [Vector2(0, 0), Vector2(6, 0)]]]:
+		var path := PackedVector2Array(shape[1])
+		var edges := Visualizer.band_edges(path, 0.0, 20.0, 10.0)
+		var widest := 0.0
+		var corner := 0.0 # how close the outer edge comes to the first corner
+		for edge in edges:
+			for point in edge:
+				var nearest := INF
+				for i in range(1, path.size()):
+					nearest = minf(nearest, point.distance_to(Geometry2D.get_closest_point_to_segment(point, path[i - 1], path[i])))
+				widest = maxf(widest, nearest)
+		if shape[0].begins_with("a step"):
+			var down: bool = path[2].y > 0.0
+			corner = INF
+			for point in edges[0 if down else 1]: # the outer edge at the first corner
+				if point.x > 50.0 and (point.y < 0.0) == down:
+					corner = minf(corner, point.distance_to(path[1]))
+		check(edges[0].size() == edges[1].size() and edges[0].size() > 10 and absf(widest - 10.0) < 0.1, "%s: edges of as many points each, half the thickness from the line" % shape[0])
+		if corner > 0.0:
+			check(absf(corner - 10.0) < 1.0, "%s: the outer corner goes round in an arc (%.1f px from it)" % [shape[0], corner])
+	var dot := Visualizer.band_edges(PackedVector2Array([Vector2(5, 5), Vector2(5, 5)]), 0.0, 20.0, 10.0)
+	check(dot[0].is_empty() and dot[1].is_empty(), "a line with no length has no band")
 	# ---- the heart icon
 	# Tested feature: the icon picker offers a Heart icon.
 	# Check: the generated icon data has a heart shape with its label, in one of the picker's categories.
@@ -565,5 +773,15 @@ func _initialize() -> void:
 	var lay_sum: float = app._left.get_combined_minimum_size().x + lay_inner.get_child(0).get_combined_minimum_size().x + app._right.get_combined_minimum_size().x
 	check(lay_sum + 80.0 <= app.get_window().min_size.x, "the three panels at their smallest (%d px, with margins) fit the window's minimum width (%d px)" % [lay_sum + 80.0, app.get_window().min_size.x])
 	check(app._left.get_combined_minimum_size().x <= 400.0, "a track row doesn't force the tracks panel wider than it is meant to be (%d px)" % app._left.get_combined_minimum_size().x)
+	# ---- closing the app
+	# Tested feature: the app waits for its heartbeat thread as it closes, so the thread can't read what is already gone (that crashed the app now and then).
+	# Check: take the app out of the window and see that the thread has ended and been waited for.
+	# Mocks: none.
+	# Test would be deprecated if: the heartbeat log is removed.
+	var heartbeat: Thread = app._hb
+	check(heartbeat.is_started(), "the heartbeat runs while the app is open")
+	root.remove_child(app)
+	check(not heartbeat.is_started(), "closing the app ends the heartbeat and waits for it")
+	app.free()
 	print("FAILS: ", fails)
 	quit(1 if fails else 0)

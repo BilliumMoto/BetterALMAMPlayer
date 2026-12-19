@@ -138,6 +138,7 @@ The **Scene** panel on the right holds the settings for the whole picture. Doubl
 | **Audio delay** | Moves the notes earlier or later against the sound, in milliseconds |
 | **Square video (1:1)** | Crops the picture to the middle square. The preview crops too |
 | **Legato icons** | When a track's next note starts before its last icon has faded, the icon glides to the new note over 1/30 s (two frames at 60 fps), growing back from however far it had shrunk, instead of fading out while a new one pops in. A long note under a short one keeps its own icon. Meant for single-line tracks: on a chord track a new note takes over only one of the chord's icons |
+| **Wavy notes** | Notes whose pitch bends are drawn along their pitch, as one curved band, before, while and after they play, instead of straight notes that move as they bend. The icons ride on the notes' lines: no pop, no shrinking and no gliding between notes, so Legato icons changes nothing. A track's next note takes the place of its last icons, except that a long note under a short one keeps its own. Tracks shown as dots are drawn as before |
 | **Export** | Size, frame rate and video format (see below) |
 
 ## Note editor

@@ -49,6 +49,7 @@ var _export_bar: ProgressBar
 var _export_row: Control
 var _export_btn: Button
 var _seeking := false
+var _rendering_cli := false
 
 func _ready() -> void:
 	get_window().min_size = Vector2i(1200, 680) # the three panels, side by side, at their smallest
@@ -78,6 +79,7 @@ func _ready() -> void:
 		var kv = a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else ""
 	if args.has("render"):
+		_rendering_cli = true
 		_render_and_quit(args["render"], args.get("out", args["render"].get_basename() + ".mp4"))
 		return
 	# the last song, as it was left, unless the last start never finished (a
@@ -254,11 +256,10 @@ func _build() -> void:
 	stack.add_child(holder)
 	_vp = SubViewport.new()
 	_vp.size = Vector2i(1920, 1080)
-	_vp.size_2d_override = Vector2i(1920, 1080)
-	_vp.size_2d_override_stretch = true
 	holder.add_child(_vp)
 	vis = Visualizer.new()
 	_vp.add_child(vis)
+	_apply_aspect()
 	holder.gui_input.connect(func(e): if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: toggle_play())
 	_empty = _make_empty()
 	_empty.set_anchors_preset(PRESET_FULL_RECT)
@@ -301,7 +302,7 @@ func _build() -> void:
 
 	_export_row = HBoxContainer.new()
 	mid.add_child(_export_row)
-	_export_btn = _button("Export video…", _export_dialog, "1080p, 60 fps, with the song's audio. .mov keeps a transparent background (no keying needed)")
+	_export_btn = _button("Export video…", _export_dialog, "Uses the selected canvas, size and frame rate, with the song's audio when available.")
 	_export_row.add_child(_export_btn)
 	_export_bar = ProgressBar.new()
 	_export_bar.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -464,15 +465,19 @@ func open_song(path: String) -> void:
 	_trace("remembered")
 	_apply_project()
 
-## The preview shows the whole 16:9 picture, or just its middle square when
-## "Square video" is on (the export crops the same part).
-func _apply_square() -> void:
-	var sq: bool = project != null and project.look.square
-	# the container sets the viewport's pixel size; this sets what part of the
-	# 1920x1080 picture it shows (stretched to fit)
-	_vp.size_2d_override = Vector2i(1080, 1080) if sq else Vector2i(1920, 1080)
-	vis.position = Vector2(-420, 0) if sq else Vector2.ZERO
-	(_frame as AspectRatioContainer).ratio = 1.0 if sq else 16.0 / 9.0
+func _apply_aspect() -> void:
+	var aspect := project.look.aspect if project != null else Look.Aspect.LANDSCAPE
+	vis.configure_frame(_vp, aspect, true)
+	var size := _vp.size_2d_override
+	(_frame as AspectRatioContainer).ratio = float(size.x) / size.y
+
+func _use_look(look: Look) -> void:
+	var aspect_changed := look.aspect != project.look.aspect
+	project.look = look
+	_apply_project()
+	if aspect_changed:
+		_save_timer.stop()
+		_save_now()
 
 ## A second thread writes user://heartbeat.log once a second: how long the
 ## main loop has been silent, the frame count and the playback time. If the
@@ -517,7 +522,7 @@ func _apply_project() -> void:
 	_trace("apply project: begin")
 	vis.song = song
 	vis.look = project.look
-	_apply_square()
+	_apply_aspect()
 	vis.refresh()
 	_empty.visible = false
 	_export_btn.disabled = false
@@ -744,7 +749,7 @@ func _changed(textures := false) -> void:
 		for c in _tracks_box.get_children():
 			if c is TrackRow:
 				c.refresh_color()
-	if project:
+	if project and not _rendering_cli:
 		_status.text = "Saving…"
 		_save_timer.start()
 
@@ -810,8 +815,7 @@ func _on_files_dropped(files: PackedStringArray) -> void:
 		elif low.ends_with(".json"):
 			var l := Project.look_from_old_config(f, song)
 			if l:
-				project.look = l
-				_apply_project()
+				_use_look(l)
 				_flash("Look loaded")
 			else:
 				_flash("That file isn't a look.")
@@ -1408,11 +1412,13 @@ func _rebuild_scene() -> void:
 	_slider("Icon size", 0.4, 4.0, 0.05, l.icon_size, func(v): l.icon_size = v, "×", dflt.icon_size)
 	_slider("Icon lift", -1, 1, 0.01, l.icon_lift, func(v): l.icon_lift = v, "× icon", dflt.icon_lift)
 	_slider("Audio delay", -1000, 1000, 5, l.audio_offset * 1000.0, func(v): l.audio_offset = v / 1000.0, "ms", dflt.audio_offset * 1000.0)
-	var sq := CheckButton.new()
-	sq.text = "Square video (1:1)"
-	sq.button_pressed = l.square
-	sq.toggled.connect(func(on): l.square = on; _apply_square(); _changed())
-	_scene_box.add_child(sq)
+	var aspect := _dropdown()
+	aspect.add_item("Landscape (16:9)", Look.Aspect.LANDSCAPE)
+	aspect.add_item("Square (1:1)", Look.Aspect.SQUARE)
+	aspect.add_item("Portrait (9:16)", Look.Aspect.PORTRAIT)
+	aspect.select(aspect.get_item_index(l.aspect))
+	aspect.tooltip_text = "Canvas for preview and export."
+	_scene_box.add_child(aspect)
 	var glide := CheckButton.new()
 	glide.text = "Legato icons"
 	glide.tooltip_text = "When a track's next note starts before its last icon has faded, the icon glides there instead of fading out while a new one pops in."
@@ -1428,11 +1434,18 @@ func _rebuild_scene() -> void:
 	_scene_box.add_child(_section("Export"))
 	var qrow := HBoxContainer.new()
 	var res := _dropdown()
-	for h in [[1080, "1080p"], [1440, "1440p"], [2160, "4K"]]:
-		res.add_item(h[1], h[0])
-	res.select(res.get_item_index(l.export_height))
+	_apply_export_size(res, l)
 	res.tooltip_text = "Video size. 4K takes much longer and makes big files."
 	res.item_selected.connect(func(i): l.export_height = res.get_item_id(i); _changed())
+	aspect.item_selected.connect(func(i):
+		var selected := aspect.get_item_id(i) as Look.Aspect
+		if selected == l.aspect:
+			return
+		l.aspect = selected
+		_apply_aspect()
+		_apply_export_size(res, l)
+		_save_timer.stop()
+		_save_now())
 	qrow.add_child(res)
 	var fps := _dropdown()
 	for f in [24, 30, 60, 120]:
@@ -1520,8 +1533,7 @@ func _rebuild_scene() -> void:
 	use.get_popup().id_pressed.connect(func(i):
 		var lk := Project.load_look(Project.looks()[i])
 		if lk:
-			project.look = lk
-			_apply_project())
+			_use_look(lk))
 	lrow.add_child(use)
 	_scene_box.add_child(lrow)
 
@@ -1531,6 +1543,18 @@ func _rebuild_scene() -> void:
 	keys.add_theme_color_override("font_color", TEXT_DIM)
 	keys.add_theme_font_size_override("font_size", 12)
 	_scene_box.add_child(keys)
+
+func _apply_export_size(res: OptionButton, look: Look) -> void:
+	res.clear()
+	res.disabled = look.aspect == Look.Aspect.PORTRAIT
+	if res.disabled:
+		var size := Visualizer.PORTRAIT_SIZE
+		res.add_item("%d × %d" % [size.x, size.y])
+		res.select(0)
+		return
+	for h in [[1080, "1080p"], [1440, "1440p"], [2160, "4K"]]:
+		res.add_item(h[1], h[0])
+	res.select(res.get_item_index(look.export_height))
 
 ## A dropdown that shows as much as fits (a long choice never widens the
 ## panel past the window).
@@ -1889,5 +1913,5 @@ func _exit_tree() -> void:
 		_hb.wait_to_finish()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _rendering_cli:
 		_save_now()

@@ -20,12 +20,214 @@ class IconSpy extends Visualizer:
 		await tree.process_frame
 		await tree.process_frame
 
+func _write_json(path: String, data: Dictionary) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(data))
+	file.close()
+
+func _find_control(node: Node, predicate: Callable) -> Node:
+	if not node.is_queued_for_deletion():
+		if predicate.call(node):
+			return node
+		for child in node.get_children():
+			var result := _find_control(child, predicate)
+			if result != null:
+				return result
+	return null
+
+func _select_aspect(app, aspect: Look.Aspect) -> void:
+	var control: OptionButton = _find_control(app._scene_box, func(n):
+		return n is OptionButton and n.tooltip_text == "Canvas for preview and export.")
+	var index := control.get_item_index(aspect)
+	control.select(index)
+	control.item_selected.emit(index)
+
+## Tested feature: Aspect changes persist through an immediate song switch and a reopen.
+## Check: Open two fabricated projects, use the aspect and look controls, and inspect saved JSON, recent songs and preview framing.
+## Mocks: Fabricated MIDI and settings stand in for user files, and signals simulate look, file-drop and aspect controls.
+## Test would be deprecated if: Song looks no longer store aspect or the app stops saving by song.
+func _test_aspect_saves(app) -> void:
+	app.set_fullscreen_preview(true)
+	check(app._fullscreen and is_equal_approx(app._frame.ratio, 16.0 / 9.0), "empty preview enters full screen in landscape")
+	app.set_fullscreen_preview(false)
+	check(not app._fullscreen, "empty preview leaves full screen")
+	var fixture := Song.new()
+	var track := Song.Track.new()
+	track.name = "Marker"
+	track.notes = [Song.make_note(60, 0.0, 0.125, 100)]
+	fixture.tracks = [track]
+	fixture.refresh()
+	var first := ProjectSettings.globalize_path("user://aspect-a.mid")
+	var second := ProjectSettings.globalize_path("user://aspect-b.mid")
+	check(fixture.save_midi(first) == OK and fixture.save_midi(second) == OK, "create two isolated song fixtures")
+	DirAccess.make_dir_recursive_absolute(Project.DIR)
+	var landscape := {"look": {"square": false, "export_height": 1440, "speed": 410}}
+	var original_landscape := JSON.stringify(landscape)
+	var legacy := {"look": {"square": true, "export_height": 2160, "speed": 390}}
+	_write_json(Project._key(first), legacy)
+	_write_json(Project._key(second), landscape)
+	Project.save_state({"panel_left": 260, "recent": []})
+	app.open_song(first)
+	check(app.project.look.aspect == Look.Aspect.SQUARE, "legacy song opens with its Square look")
+	_select_aspect(app, Look.Aspect.PORTRAIT)
+	check(app._vp.size_2d_override == Vector2i(1080, 1920) and is_equal_approx(app._frame.ratio, 9.0 / 16.0), "portrait preview uses the exact 9:16 canvas")
+	var center: Vector2 = app.vis.transform * Vector2(Visualizer.PLAYHEAD, Visualizer.HEIGHT / 2.0)
+	check(center.is_equal_approx(Vector2(540, 960)) and is_equal_approx(app.vis.scale.x, app.vis.scale.y), "the portrait playhead stays centered and the drawing scales uniformly")
+	app.set_fullscreen_preview(true)
+	check(app._fullscreen and is_equal_approx(app._frame.ratio, 9.0 / 16.0), "portrait enters full screen at 9:16")
+	app.set_fullscreen_preview(false)
+	app.open_song(second)
+	check(app.project.look.aspect == Look.Aspect.LANDSCAPE and app.project.look.export_height == 1440 and app.project.look.speed == 410.0, "next song keeps its own look")
+	var state := Project.state()
+	check(state.get("last") == second and state.get("recent") == [second, first] and state.get("panel_left") == 260, "next song updates recents and preserves the panel setting")
+	app.open_song(first)
+	check(app.project.look.aspect == Look.Aspect.PORTRAIT and app.project.look.export_height == 2160 and app.project.look.speed == 390.0, "first song reopens in Portrait with its previous resolution and speed")
+	var saved_first := FileAccess.get_file_as_string(Project._key(first))
+	app.open_song(first)
+	state = Project.state()
+	check(state.get("last") == first and state.get("recent") == [first, second] and state.get("panel_left") == 260 and FileAccess.get_file_as_string(Project._key(first)) == saved_first, "opening the same song again leaves its saved settings and recents unchanged")
+	_select_aspect(app, Look.Aspect.LANDSCAPE)
+	check(Exporter.input_frame_size(app.project.look.aspect, app.project.look.export_height) == Vector2i(3840, 2160), "returning to Landscape restores 4K")
+
+	var portrait := Look.from_dict({"aspect": "portrait", "square": true, "export_height": 1440, "speed": 420})
+	check(portrait.aspect == Look.Aspect.PORTRAIT, "explicit aspect overrides legacy square")
+	check(Look.from_dict({"aspect": null}).aspect == Look.Aspect.LANDSCAPE, "invalid aspect without a legacy setting recovers to Landscape")
+	Project.save_look("Portrait fixture", portrait)
+	var use_look: MenuButton = _find_control(app._scene_box, func(n): return n is MenuButton and n.text.begins_with("Use a look"))
+	use_look.about_to_popup.emit()
+	use_look.get_popup().id_pressed.emit(Project.looks().find("Portrait fixture"))
+	app.open_song(second)
+	app.open_song(first)
+	check(app.project.look.aspect == Look.Aspect.PORTRAIT and app.project.look.export_height == 1440 and app.project.look.speed == 420.0, "applying a reusable look saves its aspect and resolution before switching songs")
+	var original_config := "user://original-square.json"
+	_write_json(original_config, {"square_ratio": true, "speed": 425})
+	root.files_dropped.emit(PackedStringArray([original_config]))
+	app.open_song(second)
+	app.open_song(first)
+	check(app.project.look.aspect == Look.Aspect.SQUARE and app.project.look.speed == 425.0, "dragging an original config saves its Square mode before switching songs")
+	var fork_config := "user://portrait-look.json"
+	_write_json(fork_config, portrait.to_dict())
+	root.files_dropped.emit(PackedStringArray([fork_config]))
+	app.open_song(second)
+	app.open_song(first)
+	check(app.project.look.aspect == Look.Aspect.PORTRAIT and app.project.look.speed == 420.0, "dragging a Portrait look saves its mode before switching songs")
+	_write_json(Project._key(first), {"look": {"aspect": ["unknown"], "square": true, "export_height": 2160, "speed": 415}})
+	app.open_song(first)
+	check(app.project.look.aspect == Look.Aspect.SQUARE and app.project.look.speed == 415.0, "invalid aspect recovers its legacy mode and keeps unrelated settings")
+	await create_timer(0.7).timeout
+	var normalized = JSON.parse_string(FileAccess.get_file_as_string(Project._key(first)))
+	app.open_song(first)
+	await create_timer(0.7).timeout
+	check(normalized["look"]["square"] and not normalized["look"].has("aspect") and normalized == JSON.parse_string(FileAccess.get_file_as_string(Project._key(first))), "GUI saves the recovered aspect consistently across reopens")
+	check(FileAccess.get_file_as_string(Project._key(second)) == original_landscape, "fast switches leave the second song's file intact")
+	await _test_cli_song_loads(app, first, second)
+
+## Tested feature: Opening songs for a CLI render updates recent songs without rewriting their settings.
+## Check: Open two inputs and reopen the second, comparing both settings files and the recent list after each open.
+## Mocks: Fabricated songs and settings with the CLI flag set directly, so the check needs no encoder or graphics backend.
+## Test would be deprecated if: Render mode and the app stop sharing the song-loading entry point.
+func _test_cli_song_loads(app, first: String, second: String) -> void:
+	var before_first := FileAccess.get_file_as_string(Project._key(first))
+	var before_second := FileAccess.get_file_as_string(Project._key(second))
+	app._save_timer.stop()
+	app._rendering_cli = true
+	Project.save_state({"recent": [], "panel_left": 260})
+	for entry in [[first, [first]], [second, [second, first]], [second, [second, first]]]:
+		app.open_song(entry[0])
+		await create_timer(0.7).timeout
+		var state := Project.state()
+		check(state.get("last") == entry[0] and state.get("recent") == entry[1] and state.get("panel_left") == 260, "CLI open updates recent songs without losing unrelated state")
+		check(FileAccess.get_file_as_string(Project._key(first)) == before_first and FileAccess.get_file_as_string(Project._key(second)) == before_second, "CLI open leaves both saved looks intact")
+	app._rendering_cli = false
+
+## Tested feature: Hit icons remain visible if the note body has left the portrait frame.
+## Check: Inspect fast short notes and legato effects in preview geometry, and wavy effects in portrait export geometry.
+## Mocks: Replace icon drawing with a spy that records the visible icon effects.
+## Test would be deprecated if: The renderer no longer draws centered hit icons.
+func _test_portrait_icons() -> void:
+	var vp := SubViewport.new()
+	vp.size = Visualizer.PORTRAIT_SIZE
+	root.add_child(vp)
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var spy := IconSpy.new()
+	vp.add_child(spy)
+	var track := Song.Track.new()
+	track.name = "Marker"
+	track.notes = [Song.make_note(60, 1.0, 1.05, 100), Song.make_note(64, 1.20625, 1.4, 100)]
+	var fixture := Song.new()
+	fixture.tracks = [track]
+	fixture.refresh()
+	spy.song = fixture
+	spy.look = Look.new()
+	spy.look.speed = 2160
+	var settings := spy.look.track_look(track.name, 0, 1)
+	settings.parallax = 1.0
+	settings.staccato = true
+	spy.look.icon_glide = true
+	spy.configure_frame(vp, Look.Aspect.PORTRAIT, true)
+	await spy.draw_at(self, 1.2)
+	check(spy.seen.size() == 1 and spy.seen[0][1] == track.notes[0], "a fast portrait dot keeps its centered icon beyond the frame edge")
+	await spy.draw_at(self, 1.208)
+	var icons := spy.seen.filter(func(e): return e != null)
+	check(icons.size() == 1 and not is_nan(icons[0][2][4]), "legato can glide from the off-screen dot")
+	settings.staccato = false
+	spy.look.wavy = true
+	spy.look.speed = 5000.0
+	track.notes = [Song.make_note(60, 1.0, 1.10, 100)]
+	track.bends = [Vector2(1.0, 0.0), Vector2(1.05, 0.15)]
+	spy.refresh()
+	spy.configure_frame(vp, Look.Aspect.PORTRAIT, false)
+	var time := 1.19
+	await spy.draw_at(self, time)
+	var logical_right := Visualizer.PLAYHEAD + (track.notes[0].end - time) * spy.look.speed
+	var body_right := (spy.transform * Vector2(logical_right, 0)).x
+	var opacity := 0.0
+	if spy.seen.size() == 1 and spy.seen[0][5]:
+		opacity = Visualizer.line_icon_shown(spy.seen[0][2], spy.seen[0][3])[2]
+	check(body_right < 0.0 and opacity > 0.0 and opacity < 1.0, "a wavy note's icon fades at the playhead after its body leaves portrait")
+	vp.queue_free()
+
+## Tested feature: The selected canvas and video format determine the encoder configuration.
+## Check: Call the input size, crop and codec helpers for each aspect and format.
+## Mocks: None. The helpers run without invoking FFmpeg.
+## Test would be deprecated if: The exporter no longer sends raw frames and crop or encoding options to FFmpeg.
+func _test_export_aspect() -> void:
+	var look := Look.new()
+	look.export_height = 2160
+	var sizes := {
+		Look.Aspect.LANDSCAPE: Vector2i(3840, 2160),
+		Look.Aspect.SQUARE: Vector2i(3840, 2160),
+		Look.Aspect.PORTRAIT: Vector2i(1080, 1920)
+	}
+	for aspect in sizes:
+		var size := Exporter.input_frame_size(aspect, look.export_height)
+		var crop := Exporter.crop_args(aspect, size.y)
+		check(size == sizes[aspect] and crop == (PackedStringArray(["-vf", "crop=2160:2160"]) if aspect == Look.Aspect.SQUARE else PackedStringArray()), "FFmpeg input and crop for aspect %d agree" % aspect)
+		for format in [[".mp4", "mp4", "libx264"], [".mov", "prores", "prores_ks"],
+				[".mov", "hevc", "hevc_videotoolbox"], [".webm", "webm", "libvpx-vp9"]]:
+			var out: String = "test" + format[0]
+			look.export_format = format[1]
+			var args := Exporter.video_args(look, out, size.y, Exporter.wants_alpha(out))
+			check(args[args.find("-c:v") + 1] == format[2], "%s retains its encoder for aspect %d" % [format[1], aspect])
+
 func _initialize() -> void:
+	# Opening songs writes to user://, including when Godot runs without a display.
+	ProjectSettings.set_setting("application/config/custom_user_dir_name",
+			"ALMAMPlayer-tests/%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var test_data := ProjectSettings.globalize_path("user://")
+	if DirAccess.make_dir_recursive_absolute(test_data) != OK:
+		printerr("Could not create the app test's data directory.")
+		quit(1)
+		return
 	var scene = load("res://scenes/app.tscn").instantiate()
 	root.add_child(scene)
 	await process_frame
 	await process_frame
 	var app = scene
+	await process_frame
+	await _test_aspect_saves(app)
+	_test_export_aspect()
+	await _test_portrait_icons()
 	var demo := ProjectSettings.globalize_path("res://assets/sprites/demo.mid")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Project._key(demo))) # a clean start
 	app.open_song(demo)
@@ -228,11 +430,11 @@ func _initialize() -> void:
 	r1._drop_data(Vector2(10, 5), {"track_row": 3}) # above row 1
 	check(app.song.tracks[1].name == n0, "dropped above row 1 lands at 1")
 	# ---- square preview, export size and the pill switch
-	app.project.look.square = true
-	app._apply_square()
+	app.project.look.aspect = Look.Aspect.SQUARE
+	app._apply_aspect()
 	check(app._vp.size_2d_override == Vector2i(1080, 1080) and app._vp.get_child(0).position == Vector2(-420, 0), "square crops the preview to 1080x1080")
-	app.project.look.square = false
-	app._apply_square()
+	app.project.look.aspect = Look.Aspect.LANDSCAPE
+	app._apply_aspect()
 	check(app._vp.size_2d_override == Vector2i(1920, 1080) and app._vp.get_child(0).position == Vector2.ZERO, "wide again")
 	var l2 := Look.from_dict({"export_height": 2160, "export_fps": 120})
 	check(l2.export_height == 2160 and l2.export_fps == 120, "4K 120 fps saved in the look")

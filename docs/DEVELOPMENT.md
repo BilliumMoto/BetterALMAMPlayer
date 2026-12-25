@@ -7,11 +7,13 @@
 - `addons/midi/`: the MIDI file parser (godot-midi-player by arlez80).
 - `assets/branding/`: scripts that draw the app icon, launch screen and icon library.
 
-The picture is a pure function of the song time: no node moves on its own, so the preview, seeking and the exported video always agree.
+Preview and export share the scroller coordinates and the canvas framing. Portrait scales the drawing uniformly into a native 1080 × 1920 viewport. Square export retains the centered crop of the landscape-sized frames. The exporter holds the framing for the run so changes to the live preview cannot change the frame dimensions or background framing midway.
 
 ## Saved data
 
-One JSON per song in the app's user folder. Notes are edited as a difference from the file (`Song.edits`), saved against each track's *origin* (its name in the file), so edits survive splitting a track into parts, renaming and reordering. Looks are keyed by track name.
+One JSON per song in the app's user folder. Notes are edited as a difference from the file (`Song.edits`), saved against each track's *origin* (its name in the file), so edits survive splitting a track into parts, renaming and reordering. Looks are keyed by track name. They keep the legacy square setting for Landscape and Square and save an explicit aspect for Portrait. A valid explicit aspect takes precedence over the legacy setting. The original app's config importer still accepts its square ratio.
+
+Pass the same absolute MIDI path that was opened in the app to render its saved look with --render. The command-line renderer updates recent songs on open and leaves ordinary saved settings files as they were found.
 
 ## Tests
 
@@ -24,7 +26,7 @@ godot --headless --path . -s tests/test_icon_polygons.gd  # every icon fill can 
 LOGIC_SAMPLE=/path/to/Project.logicx godot --headless --path . -s tests/test_logic.gd  # Logic reader vs the converter's counts
 ```
 
-The headless renderer draws nothing, so these cover logic and make sure drawing code runs; look at the app itself for how it looks.
+The app test uses a separate data directory for each run under ALMAMPlayer-tests, so tests that open or save a song use their own settings and recent songs. The headless renderer draws nothing. These tests cover logic and exercise the drawing code. Open the app with a graphics backend to check the picture.
 
 ## Icons and branding
 

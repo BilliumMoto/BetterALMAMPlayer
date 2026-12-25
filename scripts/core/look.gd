@@ -102,10 +102,10 @@ var icon_glide := false
 var wavy := false
 ## Seconds the notes are shifted against the audio (+: notes later).
 var audio_offset := 0.0
-var square := false
-## The exported video: its height in pixels (1080, 1440 or 2160 for 4K; the
-## width follows at 16:9, or the same as the height for a square video) and
-## its frame rate.
+enum Aspect { LANDSCAPE, SQUARE, PORTRAIT }
+
+var aspect := Aspect.LANDSCAPE
+## The output height in pixels for Landscape and Square. Portrait has a fixed size.
 var export_height := 1080
 var export_fps := 60
 ## The video format: "mp4" (H.264, on black, plays anywhere), or one that
@@ -175,14 +175,34 @@ func to_dict() -> Dictionary:
 	var tr := {}
 	for k in tracks:
 		tr[k] = tracks[k].to_dict()
-	return {
+	var data := {
 		"version": 3, "speed": speed, "vertical_offset": vertical_offset,
 		"top_margin": top_margin, "velocity_strength": velocity_strength,
 		"pitch_bend_strength": pitch_bend_strength, "hit_light": hit_light, "audio_offset": audio_offset,
 			"glow": glow, "thickness": thickness, "icon_size": icon_size,
 		"icon_lift": icon_lift, "icon_glide": icon_glide, "wavy": wavy,
-		"square": square, "export_height": export_height, "export_fps": export_fps, "export_format": export_format, "export_quality": export_quality, "export_smaller": export_smaller, "background": background, "tracks": tr, "order": order,
+		"export_height": export_height, "export_fps": export_fps, "export_format": export_format, "export_quality": export_quality, "export_smaller": export_smaller, "background": background, "tracks": tr, "order": order,
 	}
+
+	# Keep the legacy shape and size on automatic saves of Landscape and Square looks.
+	if aspect == Aspect.PORTRAIT:
+		data["aspect"] = "portrait"
+	else:
+		data["square"] = aspect == Aspect.SQUARE
+	return data
+
+static func aspect_from_dict(d: Dictionary) -> Aspect:
+	if d.has("aspect"):
+		match d["aspect"]:
+			"landscape":
+				return Aspect.LANDSCAPE
+			"square":
+				return Aspect.SQUARE
+			"portrait":
+				return Aspect.PORTRAIT
+			_:
+				push_warning("Unrecognized look aspect. Using the legacy aspect or Landscape.")
+	return Aspect.SQUARE if bool(d.get("square", false)) else Aspect.LANDSCAPE
 
 static func from_dict(d: Dictionary) -> Look:
 	var l := Look.new()
@@ -201,7 +221,7 @@ static func from_dict(d: Dictionary) -> Look:
 	l.icon_lift = clampf(il, -1.0, 1.0) if is_finite(il) else 0.0
 	l.icon_glide = bool(d.get("icon_glide", false))
 	l.wavy = bool(d.get("wavy", false))
-	l.square = bool(d.get("square", false))
+	l.aspect = aspect_from_dict(d)
 	l.export_height = int(d.get("export_height", 1080)) if int(d.get("export_height", 1080)) in [1080, 1440, 2160] else 1080
 	l.export_fps = int(d.get("export_fps", 60)) if int(d.get("export_fps", 60)) in [24, 30, 60, 120] else 60
 	l.export_format = str(d.get("export_format", "mp4")) if str(d.get("export_format", "mp4")) in ["mp4", "prores", "hevc", "webm"] else "mp4"

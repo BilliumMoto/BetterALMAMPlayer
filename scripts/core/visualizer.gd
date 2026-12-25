@@ -17,6 +17,7 @@ extends Node2D
 const WIDTH := 1920.0
 const HEIGHT := 1080.0
 const PLAYHEAD := WIDTH / 2.0
+const PORTRAIT_SIZE := Vector2i(1080, 1920)
 ## Seconds a legato icon takes to glide to the next note (see
 ## [member Look.icon_glide]): two frames at 60 fps, so it reads as one icon
 ## moving, not as a jump.
@@ -41,6 +42,8 @@ var time := 0.0:
 		time = v
 		queue_redraw()
 
+var _background_area := Rect2(0, 0, WIDTH, HEIGHT)
+
 var _tex_cache := {} # path → Texture2D (the background picture only)
 var _background: Texture2D
 var _background_path := "?"
@@ -49,6 +52,30 @@ var _icons := {} # track name → [the chosen icon, the icon shown] (worked out 
 var _glow_tex: GradientTexture2D # one soft round glow, smooth to its edge
 var _body := StyleBoxFlat.new()
 var _sheen := StyleBoxFlat.new()
+
+func configure_frame(viewport: SubViewport, aspect: Look.Aspect, preview: bool) -> void:
+	var frame_size := Vector2i(int(WIDTH), int(HEIGHT))
+	scale = Vector2.ONE
+	position = Vector2.ZERO
+	var background_width := WIDTH
+	match aspect:
+		Look.Aspect.SQUARE:
+			background_width = HEIGHT
+			if preview:
+				frame_size.x = frame_size.y
+				position.x = -(WIDTH - HEIGHT) / 2.0
+		Look.Aspect.PORTRAIT:
+			frame_size = PORTRAIT_SIZE
+			# Scale both axes equally so the scroller keeps its logical coordinates,
+			# including the off-screen notes that can still show an icon at the playhead.
+			var factor := frame_size.y / HEIGHT
+			scale = Vector2.ONE * factor
+			position.x = frame_size.x / 2.0 - PLAYHEAD * factor
+			background_width = frame_size.x / factor
+	_background_area = Rect2((WIDTH - background_width) / 2.0, 0, background_width, HEIGHT)
+	viewport.size_2d_override = frame_size
+	viewport.size_2d_override_stretch = true
+	queue_redraw()
 
 func _init() -> void:
 	var g := Gradient.new()
@@ -391,9 +418,7 @@ func _draw_background() -> void:
 		_background = texture(look.background)
 	if _background == null:
 		return
-	var area := Rect2(0, 0, WIDTH, HEIGHT)
-	if look.square:
-		area = Rect2((WIDTH - HEIGHT) / 2.0, 0, HEIGHT, HEIGHT)
+	var area := _background_area
 	# cover the area, keeping the picture's shape
 	var ts := _background.get_size()
 	var k: float = max(area.size.x / ts.x, area.size.y / ts.y)

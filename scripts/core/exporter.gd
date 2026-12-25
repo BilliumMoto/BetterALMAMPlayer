@@ -215,6 +215,16 @@ static func extension_for(format: String) -> String:
 			return "webm"
 	return "mp4"
 
+static func input_frame_size(aspect: Look.Aspect, height: int) -> Vector2i:
+	if aspect == Look.Aspect.PORTRAIT:
+		return Visualizer.PORTRAIT_SIZE
+	return Vector2i(roundi(height * 16.0 / 9.0), height)
+
+static func crop_args(aspect: Look.Aspect, height: int) -> PackedStringArray:
+	if aspect == Look.Aspect.SQUARE:
+		return PackedStringArray(["-vf", "crop=%d:%d" % [height, height]])
+	return PackedStringArray()
+
 ## Renders [song] with [look] (and [audio], if any) to [out] at [fps].
 func run(song: Song, look: Look, audio: String, out: String, fps := FPS_DEFAULT, audio_length := 0.0) -> void:
 	if running:
@@ -231,13 +241,11 @@ func run(song: Song, look: Look, audio: String, out: String, fps := FPS_DEFAULT,
 	stale = 0
 	stop_reason = ""
 	var vp := SubViewport.new()
-	# drawn at the video's own size from the same 1920×1080 picture: shapes
-	# stay sharp at 1440p and 4K
-	var height: int = look.export_height
-	var width: int = int(round(height * 16.0 / 9.0))
-	vp.size = Vector2i(width, height)
-	vp.size_2d_override = Vector2i(1920, 1080)
-	vp.size_2d_override_stretch = true
+	# Capture the aspect before yielding to the UI. FFmpeg expects this frame size
+	# for the whole export, even if the preview changes aspect.
+	var aspect := look.aspect
+	var frame_size := input_frame_size(aspect, look.export_height)
+	vp.size = frame_size
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED # drawn only when a frame is asked for
 	var alpha := wants_alpha(out)
 	vp.transparent_bg = alpha
@@ -246,6 +254,7 @@ func run(song: Song, look: Look, audio: String, out: String, fps := FPS_DEFAULT,
 	v.song = song
 	v.look = look
 	v.transparent = alpha
+	v.configure_frame(vp, aspect, false)
 	vp.add_child(v)
 
 	var start := -LEAD
@@ -253,7 +262,7 @@ func run(song: Song, look: Look, audio: String, out: String, fps := FPS_DEFAULT,
 	var frames := int(ceil((end - start) * fps))
 	var args := PackedStringArray([
 		"-y", "-hide_banner", "-loglevel", "error",
-		"-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % [width, height], "-r", str(fps), "-i", "-",
+		"-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % [frame_size.x, frame_size.y], "-r", str(fps), "-i", "-",
 	])
 	var webm := out.to_lower().ends_with(".webm")
 	if audio != "" and FileAccess.file_exists(audio):
@@ -277,9 +286,8 @@ func run(song: Song, look: Look, audio: String, out: String, fps := FPS_DEFAULT,
 			args.append_array(["-c:a", "pcm_s24le"])
 		else:
 			args.append_array(["-c:a", "aac", "-b:a", "320k"])
-	if look.square:
-		args.append_array(["-vf", "crop=%d:%d" % [height, height]])
-	args.append_array(video_args(look, out, height, alpha))
+	args.append_array(crop_args(aspect, frame_size.y))
+	args.append_array(video_args(look, out, frame_size.y, alpha))
 	args.append_array(["-threads", str(_encoder_threads()), "-t", "%.3f" % (end - start), out])
 	var proc := OS.execute_with_pipe(ff, args)
 	if proc.is_empty():

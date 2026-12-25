@@ -136,7 +136,7 @@ The **Scene** panel on the right holds the settings for the whole picture. Doubl
 | **Icon size** | How big the icon is when a note hits |
 | **Icon lift** | How far the icon sits above its note, × the icon's size: 0 centers it on the note, about 0.4 sets it riding on top |
 | **Audio delay** | Moves the notes earlier or later against the sound, in milliseconds |
-| **Square video (1:1)** | Crops the picture to the middle square. The preview crops too |
+| **Canvas** | Landscape (16:9), Square (1:1), or Portrait (9:16). The preview uses the selected aspect |
 | **Legato icons** | When a track's next note starts before its last icon has faded, the icon glides to the new note over 1/30 s (two frames at 60 fps), growing back from however far it had shrunk, instead of fading out while a new one pops in. A long note under a short one keeps its own icon. Meant for single-line tracks: on a chord track a new note takes over only one of the chord's icons |
 | **Wavy notes** | Notes whose pitch bends are drawn along their pitch, as one curved band, before, while and after they play, instead of straight notes that move as they bend. The icons ride on the notes' lines: no pop, no shrinking and no gliding between notes, so Legato icons changes nothing. A track's next note takes the place of its last icons, except that a long note under a short one keeps its own. Tracks shown as dots are drawn as before |
 | **Export** | Size, frame rate and video format (see below) |
@@ -176,7 +176,7 @@ You can also match the tempo of the file to the song. The whole change is one un
 
 Choose the settings in the scene panel's **Export** section:
 
-- **Size:** 1080p, 1440p or 4K. 4K takes much longer and makes big files.
+- **Size:** 1080p, 1440p or 4K for Landscape and Square. 4K takes much longer and makes big files. Portrait exports at 1080 × 1920.
 - **Frame rate:** 24, 30, 60 or 120 fps.
 - **Format:**
   - **MP4 (plays anywhere):** the usual choice. The background is the picture you chose, or black.
@@ -184,7 +184,7 @@ Choose the settings in the scene panel's **Export** section:
   - **MOV, transparent: HEVC:** much smaller. Made for Apple apps. Not yet tested on a Mac.
   - **WebM, transparent: VP9:** the smallest. Browsers and some editors read it.
 
-The transparent formats drop the background, so the notes sit straight on your footage. The **Square** setting crops every format to 1:1.
+The transparent formats drop the background, so the notes sit straight on your footage. **Square** crops the picture to its middle square. **Portrait** draws on a vertical canvas with the playhead in the middle. Fewer notes fit on either side of it. Lower **Speed** to see farther ahead.
 
 ffmpeg does the encoding. The macOS build includes it. The Windows and Linux builds use the one on your system. Android includes it inside the app (experimental). iOS can't export video.
 

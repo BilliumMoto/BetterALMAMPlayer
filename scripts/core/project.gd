@@ -210,7 +210,7 @@ static func look_from_old_config(path: String, song: Song) -> Look:
 	l.velocity_strength = float(d.get("velocity_strength", l.velocity_strength))
 	l.pitch_bend_strength = float(d.get("pitch_bend_strength", l.pitch_bend_strength))
 	l.audio_offset = float(d.get("audio_offset", 0.0))
-	l.square = bool(d.get("square_ratio", false))
+	l.aspect = Look.Aspect.SQUARE if bool(d.get("square_ratio", false)) else Look.Aspect.LANDSCAPE
 	var bg := str(d.get("background_path", ""))
 	l.background = "" if bg.begins_with("res://") else bg
 	var n := song.tracks.size() if song else 0
